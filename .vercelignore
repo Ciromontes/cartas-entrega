@@ -1,0 +1,8 @@
+*.db*
+*.key
+.env*
+__pycache__
+pruebas.py
+Iniciar.cmd
+importar.py
+LEEME.md

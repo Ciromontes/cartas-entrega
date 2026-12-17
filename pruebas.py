@@ -1,0 +1,51 @@
+import app as a,tempfile,io,openpyxl
+from pathlib import Path
+s=a.initial()
+assert sum(len(c['done']) for c in s['places'].values())==215
+for i in range(13):a.generate(s,'Milena')
+assert len({b['name'] for b in s['blocks'][2:15]})==13
+assert [b['name'] for b in s['blocks'][2:15]]==[b['name'] for b in s['blocks'][15:28]]
+assert all(len(set(k.split('-')[0] for k in b['keys']))==5 for b in s['blocks'][2:])
+for b in s['blocks']:
+ for t in a.steps[a.steps.index(b['status'])+1:]:a.advance(s,b,t,'Admin')
+for i in range(1500):
+ if all(len(c['done'])==len(c['base']) or c['cycle']>1 for c in s['places'].values()):break
+ start=len(s['blocks'])
+ a.generate(s,'Liliana')
+ for b in s['blocks'][start:]:
+  c=s['places'][b['name']]
+  assert not set(b['keys']).intersection(c['done'])
+  if b['cycle']==1 and any(c['base'][k][0]==1 for k in b['keys']):assert not any(x['normal'] for x in s['places'].values())
+  if b['cycle']>1:assert b['keys']==c['sequence'][len(c['done']):len(c['done'])+5]
+  for t in a.steps[1:]:a.advance(s,b,t,'Admin')
+assert sum(x['first'] for x in a.summary(s)['rows'])==8318
+print('Cobertura completa',i)
+with tempfile.TemporaryDirectory() as tmp:
+ (Path(tmp)/'base.json').write_bytes((a.root/'base.json').read_bytes())
+ a.root=Path(tmp)
+ a.db=None
+ client=a.app.test_client()
+ def post(op,**args):return client.post('/api',json=dict(op=op,**args))
+ assert post('read').status_code==401
+ assert post('login',pin='local').json['packs']==0
+ b=post('generate',person='Milena',packs=0).json['blocks'][0]
+ assert post('generate',person='Milena',packs=0).status_code==400
+ a.os.environ.update(MILENA_PIN='test-m',VIEW_PIN='test-v')
+ other=a.app.test_client()
+ assert not other.post('/api',json=dict(op='login',pin='test-m')).json['blocks']
+ assert post('send',pack=1).status_code==200
+ assert post('send',pack=1).status_code==400
+ assert len(other.post('/api',json=dict(op='read')).json['blocks'])==2
+ other.post('/api',json=dict(op='login',pin='test-v'))
+ assert other.post('/api',json=dict(op='next',id=b['id'],target='Impresa')).status_code==400
+ for t in a.steps[2:4]:assert post('next',id=b['id'],target=t).status_code==200
+ token=post('link',id=b['id']).json['token']
+ post('exit')
+ assert len(post('read',token=token).json['blocks'])==1
+ assert post('next',id=b['id'],target='Entregada',token=token).status_code==200
+ assert post('next',id=b['id'],target='Entregada',token=token).status_code==400
+ assert post('login',pin='local').json['rate']==5
+ w=openpyxl.load_workbook(io.BytesIO(post('excel').data),read_only=True)
+ assert w['Cartas'].max_row==8319
+ assert sum(r[7]=='X' for r in w['Cartas'].values)==220
+ print('OK')

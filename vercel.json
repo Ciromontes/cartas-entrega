@@ -1,0 +1,1 @@
+{"version":2,"builds":[{"src":"app.py","use":"@vercel/python","config":{"includeFiles":["templates/**","base.json"]}}],"routes":[{"src":"/(.*)","dest":"app.py"}]}

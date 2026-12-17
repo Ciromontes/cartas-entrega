@@ -1,0 +1,120 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon192.png"><meta name="theme-color" content="#103f37"><title>Cartas · Territorio</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f5ee;color:#153b35;font:16px/1.5 system-ui;margin:0}main{max-width:1060px;margin:auto;padding:24px}header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{margin-bottom:24px}strong{font: bold 30px Georgia}h1{font:38px Georgia;margin:25px 0 12px}button,input,select,textarea{border:1px solid #cad6ce;background:white;border-radius:10px;color:inherit;padding:12px;font:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover,.on{background:#145e50;color:white}nav{justify-content:start}nav button{border:0}article,section{background:white;border:1px solid #e1e6df;border-radius:18px;padding:20px;margin:12px 0}section{background:#103f37;color:white}section button{color:#103f37;background:#cef68d}b{display:block;font-size:24px}small{opacity:.8}progress{width:100%;accent-color:#279477;height:13px}section progress{accent-color:#cef68d}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px}.grid article{margin:0}p{margin:10px 0}#paper{display:none}textarea{width:100%}dialog{border:0;border-radius:16px;width:min(92%,680px);color:inherit}dialog::backdrop{background:#103f3799}.tag{display:inline-block;background:#eef3ed;padding:8px;border-radius:8px;margin:3px;font-size:14px}.Entregada{background:#c2f0ce}.Reserva,.Asignada{background:#ffe4a6}.Impresa,.En{background:#c8defa}#note{color:#af3919}
+@media print{main,dialog{display:none!important}#paper{display:block}body{background:white}article{break-inside:avoid}}
+</style><main><header><strong>✉ Cartas</strong><div id="who"></div></header><nav></nav><p id="note"></p><div id="view"></div></main><div id="paper"></div><dialog id="modal"></dialog>
+<script>
+const $=id=>document.getElementById(id),esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),token=location.hash.slice(1),steps=['Asignada','En impresión','Impresa','En camino','Entregada']
+let data,page='',filter='Activos',busy=false
+async function api(op,d={}){
+ let r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,token,...d})})
+ if(r.status===401){login();return}
+ if(!r.ok)throw Error(await r.text())
+ return op==='excel'?r.blob():r.json()
+}
+function login(){$('view').innerHTML='<h1>Entrar al territorio</h1><form onsubmit="event.preventDefault();run(\'login\',{pin:document.querySelector(\'input\').value})"><input type=password autocomplete=current-password required placeholder="Clave personal"> <button class=on>Entrar</button></form>'}
+async function run(op='read',d={}){
+ if(busy)return
+ busy=true
+ try{
+ let x=await api(op,d);if(!x)return
+ $('note').textContent=''
+ if(op==='exit'){location.replace('/');return}
+ if(op==='excel'){let a=document.createElement('a');a.href=URL.createObjectURL(x);a.download='copiade seguridad cartas '+new Date(Date.now()-18000000).toISOString().slice(0,10)+'.xlsx';a.click();return}
+ if(op==='link'){let url=location.href.split('#')[0]+'#'+x.token;prompt('Copia el enlace privado para el mensajero · 7 días',url);return}
+ if(op==='inventory'){show('<h2>'+esc(d.name)+'</h2>Torre – apartamento · estado<p>'+Object.entries(x).map(([k,v])=>'<span class="tag '+v[0]+'">'+esc(k)+' · '+v[0]+' '+esc(v[3])+'</span>').join('')+'</p>');return}
+ data=x
+ if(op==='generate'){page='Paquetes';filter='Activos'}
+ if(['send','phones','place'].includes(op))$('modal').close()
+ draw()
+ }catch(e){$('note').textContent=e.message;if($('modal').open)alert(e.message)}finally{busy=false}
+}
+function show(html){$('modal').innerHTML='<button onclick="this.parentNode.close()">Cerrar</button>'+html;$('modal').showModal()}
+function change(p){page=p;draw()}
+function draw(){
+ let {role,rows,blocks,rate}=data,admin=role==='Admin',courier=role==='Mensajero'
+ page=page||(rows?'Panel':'Paquetes')
+ $('who').innerHTML=role+(' · <button onclick="run(\'exit\')">Salir</button>')
+ document.querySelector('nav').innerHTML=rows?['Panel','Paquetes','Historial'].map(p=>`<button class="${page===p?'on':''}" onclick="change('${p}')">${p}</button>`).join('')+'<button onclick="run(\'excel\')">↓ Excel</button>':''
+ let html=admin&&page!=='Historial'?`<section class=line><div><b>Asignar un paquete</b>Hasta 10 cartas · dos bloques de 5</div><div>${['Milena','Liliana'].map(p=>`<button onclick="generate('${p}')">+ ${p}</button>`).join(' ')}</div></section>`:''
+ if(role==='Consulta')document.querySelector('nav').lastElementChild.remove()
+ if(admin&&page!=='Historial')html+='<button onclick="contacts()">Configurar WhatsApp</button>'+outgoing()
+ if(page==='Panel'){
+ let sum=k=>rows.reduce((s,r)=>s+r[k],0),total=sum('total'),done=sum('first'),left=total-done
+ html+=`<h1>Primera cobertura</h1><article><div class=line><b>${(100*done/total).toFixed(2)} %</b>${done} de ${total} apartamentos</div><progress max=${total} value=${done}></progress><div class=line><div><b>${left}</b>Pendientes</div><div><b>${sum('late')}</b>En reserva</div><div><b>${rate}</b>Nuevas entregas · 30 días</div></div><p>Tiempo restante · ${left===0?'Cobertura completa':rate?Math.ceil(left/rate*30)+' días ≈ '+(left/rate*30/365).toFixed(2)+' años':'Aún no hay entregas recientes para estimar'}</p><small>Solo cuentan primeras entregas confirmadas. El primer mes puede subestimar el ritmo.</small></article>
+ <div class=line><h1>Conjuntos</h1>${admin?'<button onclick="place()">+ Nuevo conjunto</button>':''}</div><p>Inventario único · Álamo y Teka tienen un 507 repetido en torre 10. Los posibles 505 requieren verificación.</p><div class=grid>${rows.map((r,i)=>`<article><small>CICLO ${r.cycle} · ${r.late} en reserva</small><b>${esc(r.name)}</b><small>${esc(r.address||'Dirección pendiente')}</small><progress value=${r.done} max=${r.total}></progress><p>${r.done} de ${r.total} · ${(100*r.done/r.total).toFixed(2)} % · faltan ${r.total-r.done}</p><button onclick="run('inventory',{name:data.rows[${i}].name})">Ver aptos.</button> ${admin?`<button onclick="place(${i})">Dirección</button>`:''}</article>`).join('')}</div>`
+ }else{
+ let history=page==='Historial'
+ html+='<h1>'+(courier?'Tu entrega':page)+'</h1>'
+ if(!history&&!courier)html+='<p>'+['Activos',...steps].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?b.status!=='Entregada':b.status===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
+ let list=blocks.filter(b=>history||courier||(filter==='Activos'?b.status!=='Entregada':b.status===filter))
+ html+='<div class=grid>'+(list.map(b=>{
+ let next=steps[steps.indexOf(b.status)+1],can=role!=='Consulta'&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
+ return `<article>${details(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>k+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
+ ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length})">${next==='Entregada'?'Paquete entregado · '+b.keys.length:next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
+ ${role!=='Consulta'&&!courier&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
+ ${b.pack&&!courier?`<button onclick="printPack(${b.pack})">Imprimir paquete</button>`:''}</article>`
+ }).join('')||'<p>Sin bloques en esta vista.</p>')+'</div>'
+ }
+ $('view').innerHTML=html
+}
+function contacts(){
+ show('<h2>WhatsApp de impresión</h2><p>Incluye el indicativo del país, por ejemplo +57 en Colombia.</p>'+['Milena','Liliana'].map(p=>`<p><label>${p} <input id="${p}" type=tel value="${data.phones[p]||''}"></label></p>`).join('')+`<button class=on onclick="run('phones',{Milena:$('Milena').value,Liliana:$('Liliana').value})">Guardar números</button>`)
+}
+function packageText(pack){
+ let bs=data.blocks.filter(b=>b.pack===pack).reverse()
+ return 'CARTAS  ·  Paquete '+pack+'  ·  '+bs[0].person+'\n'+bs[0].dates.Asignada.slice(0,10)+'\n'+bs.map(b=>'\n'+b.name+'  ·  Bloque '+b.id+'\n'+(b.address||'Dirección pendiente')+'\n'+b.keys.map(k=>'Torre '+k.replace('-','    Apto. ')).join('\n')).join('\n')
+}
+function confirmSent(pack,extra=''){
+ let b=data.blocks.find(x=>x.pack===pack)
+ show(extra+`<h2>¿Enviaste el paquete ${pack} a ${b.person}?</h2><p>Confirma solo después de enviarlo. Al confirmar, todos sus bloques pasarán a impresión.</p><button class=on onclick="run('send',{pack:${pack}})">Sí, ya lo envié</button> <button onclick="$('modal').close()">Todavía no</button>`)
+}
+async function sharePack(pack,mode){
+ let b=data.blocks.find(x=>x.pack===pack),txt=packageText(pack),extra=''
+ if(mode==='copy'){
+  try{await navigator.clipboard.writeText(txt);extra='<p>Paquete copiado. Pégalo y envíalo en el chat.</p>'}
+  catch{extra='<p>Copia manualmente el texto.</p><textarea readonly rows=7>'+esc(txt)+'</textarea>'}
+ }
+ if(mode==='wa'){
+  let number=data.phones[b.person]
+  let url='https://wa.me/'+(number||'')+'?text='+encodeURIComponent(txt)
+  window.open(url,'_blank','noopener,noreferrer')
+  extra='<p>Revisa el destinatario y pulsa Enviar en WhatsApp.</p>'
+ }
+ if(mode==='image'){
+  let canvas=document.createElement('canvas'),ctx=canvas.getContext('2d'),lines=[]
+  ctx.font='32px sans-serif'
+  for(let row of txt.split('\n')){
+   while(row.length>46){lines.push(row.slice(0,46));row=row.slice(46)}
+   lines.push(row)
+  }
+  canvas.width=1200;canvas.height=lines.length*58+100
+  ctx.fillStyle='#f4f5ee';ctx.fillRect(0,0,canvas.width,canvas.height)
+  ctx.fillStyle='#103f37';ctx.fillRect(0,0,1200,156)
+  lines.forEach((l,i)=>{ctx.fillStyle=i<2?'white':'#103f37';ctx.font=(i===0||l.includes('Bloque')?'bold ':'')+'37px sans-serif';ctx.fillText(l,54,65+i*58,1090)})
+  let blob=await new Promise(r=>canvas.toBlob(r)),file=new File([blob],'Cartas-'+pack+'.png',{type:'image/png'})
+  try{
+   if(!navigator.canShare?.({files:[file]}))throw Error()
+   await navigator.share({files:[file]})
+  }catch(e){
+   if(e.name==='AbortError')return
+   let a=document.createElement('a');a.download=file.name;a.href=URL.createObjectURL(blob);a.click()
+   extra='<p>Adjunta la imagen descargada al chat de '+b.person+'.</p>'
+  }
+ }
+ confirmSent(pack,extra)
+}
+function outgoing(){
+ let packs=[...new Set(data.blocks.filter(b=>b.status==='Asignada').map(b=>b.pack))]
+ return packs.map(p=>{
+ let bs=data.blocks.filter(b=>b.pack===p),person=bs[0].person
+ return `<article><small>PENDIENTE DE ENVÍO · PAQUETE ${p}</small><b>${person} · ${bs.reduce((s,b)=>s+b.keys.length,0)} cartas</b><p>${bs.map(b=>esc(b.name)).join(' + ')}</p><div class=line><button onclick="sharePack(${p},'copy')">Copiar paquete</button><button class=on onclick="sharePack(${p},'wa')">WhatsApp · ${data.phones[person]?person:'elegir contacto'}</button><button onclick="sharePack(${p},'image')">Compartir imagen</button><button onclick="confirmSent(${p})">Confirmar envío</button></div></article>`
+ }).join('')
+}
+function details(b){return `<small>PAQUETE ${b.pack||'HISTÓRICO'} · BLOQUE ${b.id} · ${b.person} · CICLO ${b.cycle}</small><b>${esc(b.name)}</b>${esc(b.address||'Dirección pendiente')}<p>${b.keys.map(k=>'□ Torre '+esc(k).replace('-',' · Apto. ')).join('<br>')}</p>`}
+function move(id,target,n){if(target!=='Entregada'||confirm('¿Se entregaron las '+n+' cartas del bloque '+id+'?'))run('next',{id,target})}
+function printPack(pack){$('paper').innerHTML=data.blocks.filter(b=>b.pack===pack).map(b=>'<article>'+details(b)+'Asignado el '+b.dates.Asignada.slice(0,10)+'</article>').join('');print()}
+function generate(person){if(confirm('¿Reservar el siguiente paquete para '+person+'?'))run('generate',{person,packs:data.packs})}
+function place(i){let r=data.rows[i];show(`<h2>Conjunto residencial</h2><input id="name" placeholder="Nombre" value="${esc(r?.name||'')}" ${r?'readonly':''}><input id="address" placeholder="Dirección" value="${esc(r?.address||'')}"><p>${r?'':'Pega los apartamentos separados por espacios, así 1-101 1-102 2-101'}</p><textarea id="keys" ${r?'hidden':''}></textarea><button class=on onclick="run('place',{name:$('name').value,address:$('address').value,keys:$('keys').value})">Guardar</button>`)}
+run();setInterval(()=>{if(data&&!document.hidden&&!$('modal').open)run()},15000)
+</script></html>
