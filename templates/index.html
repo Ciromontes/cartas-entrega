@@ -29,7 +29,8 @@ async function run(op='read',d={}){
   if(changed)$('alerts').textContent='Nueva actividad · Bloque '+changed.id+' · '+changed.name+' · '+changed.status
  }
  data=x
- if(op==='generate'){page='Paquetes';filter='Activos'}
+ if(op==='request')$('modal').close()
+ if(op==='generate'||op==='prepare'){page='Paquetes';filter='Activos'}
  if(['send','phones','place','next','undo','restore','rollback'].includes(op))$('modal').close()
  draw()
  }catch(e){$('note').textContent=e.message;if($('modal').open)alert(e.message)}finally{busy=false}
@@ -41,7 +42,9 @@ function draw(){
  page=page||(rows?'Panel':'Paquetes')
  $('who').innerHTML=esc(data.actor)+' · '+(admin?'Superadmin':role)+(' · <button onclick="run(\'exit\')">Salir</button>')
  document.querySelector('nav').innerHTML=rows?['Panel','Paquetes','Historial'].map(p=>`<button class="${page===p?'on':''}" onclick="change('${p}')">${p}</button>`).join('')+'<button onclick="run(\'excel\')">↓ Excel</button>':''
+ let readonly=['Consulta','Seguimiento'].includes(role)
  let html=manager&&page!=='Historial'?`<section class=line><div><b>Asignar un paquete</b><select id="size" onchange="sizeChoice=this.value"><option value="5">5 cartas · un conjunto</option><option value="10" ${sizeChoice==="10"?"selected":""}>10 cartas · dos conjuntos</option></select></div><div>${['Milena','Liliana'].map(p=>`<button onclick="generate('${p}')">+ ${p}</button>`).join(' ')}</div></section>`:''
+ if(page!=='Historial')html=requestPanel(manager)+html
  if(rows&&!admin)document.querySelector('nav').lastElementChild.remove()
  if(admin&&page!=='Historial')html+='<button onclick="contacts()">Configurar WhatsApp</button>'+outgoing()
  if(role==='Gestor'&&page!=='Historial')html+=outgoing()
@@ -59,11 +62,11 @@ function draw(){
  if(history)html+='<p>Paquetes con envío confirmado a impresión.</p>';if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps,'En pausa'].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):(b.pause?'En pausa':b.status)===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
  let list=blocks.filter(b=>history?(b.pack>0&&b.status!=='Asignada'):role==='Mensajero'||(filter==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):filter==='Entregada'?b.status==='Entregada'||Object.keys(b.received||{}).length:(b.pause?'En pausa':b.status)===filter))
  html+='<div class=grid>'+(list.map(b=>{
- let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&role!=='Consulta'&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
+ let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&!readonly&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
  return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>(k==='Asignada'?'Generación':k==='En impresión'?'Envío a impresión':k==='En camino'?'Entrega al repartidor':k)+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
  ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Confirmar pendientes · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
- ${role!=='Consulta'&&!courier&&!b.pause&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
- ${b.pack&&!courier?`<button onclick="printPack(${b.pack})">Imprimir paquete</button>`:''}</article>`
+ ${!readonly&&!courier&&!b.pause&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
+ ${b.pack&&!readonly&&!courier?`<button onclick="printPack(${b.pack})">Imprimir paquete</button>`:''}</article>`
  }).join('')||'<p>Sin paquetes en esta vista.</p>')+'</div>'
  }
  $('view').innerHTML=html
@@ -129,6 +132,25 @@ function duration(ms){
 function elapsed(b){
  return Date.parse(b.dates.Entregada||data.clock)-Date.parse(b.dates.Asignada)
 }
+function requestPanel(manager){
+ if(!data.requests)return ''
+ let result=manager?'':`<section class=line><span>1 paquete · 5 cartas</span><button onclick="askTerritory()">Solicitar territorio</button></section>`
+ const tickets=data.requests.filter(t=>t.sent<t.count)
+ if(!tickets.length)return result
+ return result+'<h2>Solicitudes pendientes</h2>'+tickets.map(t=>{
+  const missing=t.count-t.prepared
+  return `<article><small>${t.date.slice(0,16).replace('T',' ')} · Solicitud ${t.id}</small><b>${esc(t.person)} · ${t.count} paquetes · ${5*t.count} cartas</b>
+  <p>${missing} por preparar · ${t.prepared-t.sent} en borrador · ${t.sent} enviados</p>
+  ${t.numbers.length?'Paquetes '+t.numbers.join(', '):''}
+  ${manager&&missing?`<button class=on onclick="prepareRequest(${t.id},${missing})">Preparar ${missing} borradores</button>`:''}</article>`
+ }).join('')
+}
+function askTerritory(){
+ show(`<h2>Solicitar territorio</h2><label>Paquetes de 5 cartas <input type=number id=count min=1 max=50 value=1 oninput="$('qty').textContent=5*this.value+' cartas'"></label><p id=qty>5 cartas</p><button class=on onclick="run('request',{count:Number($('count').value),version:data.requestVersion})">Enviar solicitud al gestor</button>`)
+}
+function prepareRequest(requestId,n){
+ if(confirm('¿Reservar '+n+' paquetes de 5 cartas? Después puedes compartir cada uno por WhatsApp.'))run('prepare',{requestId,packs:data.packs})
+}
 function dashboard(){
  const all=data.blocks.filter(b=>b.pack)
  const colors=['#e7e9f3','#fff0c6','#d7ebff','#e9e2ff','#d4f3df','#ffdfd7']
@@ -192,7 +214,7 @@ async function invite(){
 }
 async function copyInvitation(){try{await navigator.clipboard.writeText($('inv').value);alert('Enlace copiado')}catch{$('inv').select()}}
 function options(b){
- let got=b.received||{},driver=b.driverName||data.drivers?.[b.driver],admin=['Admin','Seguimiento','Gestor'].includes(data.role)
+ let got=b.received||{},driver=b.driverName||data.drivers?.[b.driver],admin=['Admin','Gestor'].includes(data.role)
  let txt=driver?'<p>Mensajero · '+esc(driver)+'</p>':''
  const manager=['Admin','Gestor'].includes(data.role)
  if(b.pack&&data.clock)txt+='<p>Desde generación · '+duration(elapsed(b))+'</p>'

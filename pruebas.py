@@ -90,6 +90,17 @@ with tempfile.TemporaryDirectory() as tmp:
   assert personal['blocks'] and all(x['person']==person for x in personal['blocks'])
   if person=='Milena':
    assert account.post('/api',json=dict(op='next',id=letter['id'],target='Impresa')).status_code==400
+ for role in ('Seguimiento','Consulta'):
+  invite=post('invite',name=role,profile=role).json['invite']
+  assert other.post('/api',json=dict(op='accept',invite=invite)).json['rows']
+  for op in ('next','undo','link','prepare','request','driver','pause'):
+   assert other.post('/api',json=dict(op=op,id=letter['id'],target='Impresa')).status_code==400
+ assert account.post('/api',json=dict(op='request',count=5,version=0)).status_code==200
+ assert post('read').json['requests'][0]['count']==5
+ prepared=post('prepare',requestId=1,packs=2).json
+ assert prepared['packs']==7 and prepared['requests'][0]['sent']==0
+ assert all(len(b['keys'])==5 and b['person']=='Liliana' for b in prepared['blocks'][:5])
+ assert post('prepare',requestId=1,packs=7).status_code==400
  print('OK · alta, revocación, entrega parcial, corrección y recuperación')
 
 

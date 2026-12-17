@@ -246,8 +246,31 @@ def api():
  with state(op not in ('read','inventory','link','excel','preview')) as s:
   role,actor=ops.identity(s,d,role,now)
   manager=role in ('Admin','Gestor')
-  admin=manager or role=='Seguimiento'
-  viewer=role=='Consulta'
+  admin=manager
+  viewer=role in ('Consulta','Seguimiento')
+  if viewer:
+   check(op in ('read','login','accept','inventory'),'Este perfil solo puede consultar información')
+  printer=role in ('Milena','Liliana')
+  requests=s.setdefault('requests',[])
+  if op=='request':
+   count=d.get('count')
+   check(printer and type(count) is int and 1<=count<=50,'Solicita entre 1 y 50 paquetes')
+   check(len(requests)==d.get('version'),'Actualiza tus solicitudes')
+   stamp=now()
+   requests.append(dict(id=len(requests)+1,person=role,count=count,date=stamp))
+   s['log'].append([stamp,actor,0,f'Solicitud de {count} paquetes para {role}'])
+  elif op=='prepare':
+   check(manager,'Solo gestión')
+   ticket=next((r for r in requests if r['id']==d.get('requestId')),None)
+   check(ticket and d.get('packs')==s['packs'],'Actualiza antes de preparar')
+   missing=ticket['count']-sum(b.get('requestId')==ticket['id'] for b in s['blocks'])
+   check(missing>0,'Solicitud ya preparada')
+   for _ in range(missing):
+    pack=generate(s,ticket['person'],5)
+    b=s['blocks'][-1]
+    check(len(b['keys'])==5,'Hay un grupo incompleto. Revisa la disponibilidad antes de continuar.')
+    b['requestId']=ticket['id']
+    s['log'].append([now(),actor,0,f"Paquete {pack} · solicitud {ticket['id']} de {ticket['person']}"])
   users=s['users']
   if op in ('invite','disable'):
    check(role=='Admin','Solo superadministrador')
@@ -259,6 +282,7 @@ def api():
    if op=='preview':return dict(packs=saved['packs'],done=sum(len(c['done']) for c in saved['places'].values()))
    check(d.get('revision')==ops.digest(json.dumps(s['log'])+str(s['packs'])),'Actualiza antes de restaurar')
    s['previous']=ops.snapshot(s,key)
+   saved.setdefault('requests',[])
    s.update(saved)
    s['epoch']=secrets.token_hex(12)
    s['log'].append([now(),actor,0,'Restauración Excel'])
@@ -346,6 +370,13 @@ def api():
    result['drivers']={i:u['name'] for i,u in users.items() if u['active'] and u['role']=='Repartidor'}
   if role=='Admin':
    result.update(users={i:{k:u[k] for k in ('name','role','active')} for i,u in users.items()},audit=s['log'],rollback=bool(s.get('previous')),revision=ops.digest(json.dumps(s['log'])+str(s['packs'])))
+  if manager or printer:
+   result['requestVersion']=len(s.get('requests',[]))
+   result['requests']=[]
+   for ticket in s.get('requests',[]):
+    if printer and ticket['person']!=role:continue
+    related=[b for b in s['blocks'] if b.get('requestId')==ticket['id']]
+    result['requests'].append(dict(ticket,prepared=len(related),sent=sum(b['status']!='Asignada' for b in related),numbers=[b['pack'] for b in related]))
   if manager:result['phones']=s.get('phones',{})
   result.update(role=role,blocks=[dict(b,address=s['places'][b['name']]['address']) for b in reversed(blocks)])
   return jsonify(result)

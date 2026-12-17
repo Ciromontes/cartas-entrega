@@ -74,6 +74,7 @@ def deliver(s,b,d,actor,now):
 
 def snapshot(s,key):
  value={k:s[k] for k in ['places','blocks','log','packs']}
+ value['requests']=s.get('requests',[])
  return URLSafeSerializer(key,salt='respaldo-v2').dumps(value)
 
 def recover(encoded,key):
