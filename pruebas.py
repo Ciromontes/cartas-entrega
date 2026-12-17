@@ -28,13 +28,18 @@ with tempfile.TemporaryDirectory() as tmp:
  def post(op,**args):return client.post('/api',json=dict(op=op,**args))
  assert post('read').status_code==401
  assert post('login',pin='local').json['packs']==0
- b=post('generate',person='Milena',packs=0).json['blocks'][0]
+ draft=post('generate',person='Liliana',packs=0).json
+ assert len(draft['blocks'][0]['keys'])==5 and len(draft['blocks'])==3
+ assert post('cancel',pack=1,stamp=draft['blocks'][0]['dates']['Asignada']).json['packs']==0
+ pair=post('generate',person='Milena',packs=0,size=10).json['blocks']
+ b=pair[0]
+ assert pair[1]['keys']==draft['blocks'][0]['keys']
  assert post('generate',person='Milena',packs=0).status_code==400
  a.os.environ.update(MILENA_PIN='test-m',VIEW_PIN='test-v')
  other=a.app.test_client()
  assert not other.post('/api',json=dict(op='login',pin='test-m')).json['blocks']
- assert post('send',pack=1).status_code==200
- assert post('send',pack=1).status_code==400
+ assert post('send',pack=1,stamp=pair[1]['dates']['Asignada']).status_code==200
+ assert post('send',pack=1,stamp=pair[1]['dates']['Asignada']).status_code==400
  assert len(other.post('/api',json=dict(op='read')).json['blocks'])==2
  other.post('/api',json=dict(op='login',pin='test-v'))
  assert other.post('/api',json=dict(op='next',id=b['id'],target='Impresa')).status_code==400

@@ -5,7 +5,7 @@
 </style><main><header><strong>✉ Cartas</strong><div id="who"></div></header><nav></nav><p id="alerts" role="status"></p><p id="note"></p><div id="view"></div></main><div id="paper"></div><dialog id="modal"></dialog>
 <script>
 const $=id=>document.getElementById(id),esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),token=location.hash.startsWith('#alta=')?'':location.hash.slice(1),steps=['Asignada','En impresión','Impresa','En camino','Entregada']
-let data,page='',filter='Activos',busy=false
+let sizeChoice='5',data,page='',filter='Activos',busy=false
 async function api(op,d={}){
  let r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,token,...d})})
  if(r.status===401){data=null;$('modal').close();$('who').innerHTML='';document.querySelector('nav').innerHTML='';$('alerts').textContent='';login();return}
@@ -41,7 +41,7 @@ function draw(){
  page=page||(rows?'Panel':'Paquetes')
  $('who').innerHTML=esc(data.actor)+' · '+(admin?'Superadmin':role)+(' · <button onclick="run(\'exit\')">Salir</button>')
  document.querySelector('nav').innerHTML=rows?['Panel','Paquetes','Historial'].map(p=>`<button class="${page===p?'on':''}" onclick="change('${p}')">${p}</button>`).join('')+'<button onclick="run(\'excel\')">↓ Excel</button>':''
- let html=manager&&page!=='Historial'?`<section class=line><div><b>Asignar un paquete</b>Hasta 10 cartas · dos bloques de 5</div><div>${['Milena','Liliana'].map(p=>`<button onclick="generate('${p}')">+ ${p}</button>`).join(' ')}</div></section>`:''
+ let html=manager&&page!=='Historial'?`<section class=line><div><b>Asignar un paquete</b><select id="size" onchange="sizeChoice=this.value"><option value="5">5 cartas · un conjunto</option><option value="10" ${sizeChoice==="10"?"selected":""}>10 cartas · dos conjuntos</option></select></div><div>${['Milena','Liliana'].map(p=>`<button onclick="generate('${p}')">+ ${p}</button>`).join(' ')}</div></section>`:''
  if(rows&&!admin)document.querySelector('nav').lastElementChild.remove()
  if(admin&&page!=='Historial')html+='<button onclick="contacts()">Configurar WhatsApp</button>'+outgoing()
  if(role==='Gestor'&&page!=='Historial')html+=outgoing()
@@ -54,15 +54,15 @@ function draw(){
  }else{
  let history=page==='Historial'
  html+='<h1>'+(courier?'Tu entrega':page)+'</h1>'
- if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):b.status===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
- let list=blocks.filter(b=>history||role==='Mensajero'||(filter==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):b.status===filter))
+ if(history)html+='<p>Paquetes con envío confirmado a impresión.</p>';if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):b.status===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
+ let list=blocks.filter(b=>history?(b.pack>0&&b.status!=='Asignada'):role==='Mensajero'||(filter==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):b.status===filter))
  html+='<div class=grid>'+(list.map(b=>{
  let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=role!=='Consulta'&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
  return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>k+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
  ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Confirmar pendientes · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
  ${role!=='Consulta'&&!courier&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
  ${b.pack&&!courier?`<button onclick="printPack(${b.pack})">Imprimir paquete</button>`:''}</article>`
- }).join('')||'<p>Sin bloques en esta vista.</p>')+'</div>'
+ }).join('')||'<p>Sin paquetes en esta vista.</p>')+'</div>'
  }
  $('view').innerHTML=html
 }
@@ -71,11 +71,11 @@ function contacts(){
 }
 function packageText(pack){
  let bs=data.blocks.filter(b=>b.pack===pack).reverse()
- return 'CARTAS  ·  Paquete '+pack+'  ·  '+bs[0].person+'\n'+bs[0].dates.Asignada.slice(0,10)+'\n'+bs.map(b=>'\n'+b.name+'  ·  Bloque '+b.id+'\n'+(b.address||'Dirección pendiente')+'\n'+b.keys.map(k=>'Torre '+k.replace('-','    Apto. ')).join('\n')).join('\n')
+ return 'CARTAS  ·  Paquete '+pack+'  ·  '+bs[0].person+'\n'+bs[0].dates.Asignada.slice(0,10)+'\n'+bs.map(b=>'\n'+b.name+'\n'+(b.address||'Dirección pendiente')+'\n'+b.keys.map(k=>'Torre '+k.replace('-','    Apto. ')).join('\n')).join('\n')
 }
 function confirmSent(pack,extra=''){
  let b=data.blocks.find(x=>x.pack===pack)
- show(extra+`<h2>¿Enviaste el paquete ${pack} a ${b.person}?</h2><p>Confirma solo después de enviarlo. Al confirmar, todos sus bloques pasarán a impresión.</p><button class=on onclick="run('send',{pack:${pack}})">Sí, ya lo envié</button> <button onclick="$('modal').close()">Todavía no</button>`)
+ show(extra+`<h2>¿Enviaste el paquete ${pack} a ${b.person}?</h2><p>Confirma solo después de enviarlo. Al confirmar, todos sus bloques pasarán a impresión.</p><button class=on onclick="run('send',{pack:${pack},stamp:'${data.blocks.filter(x=>x.pack===pack).at(-1).dates.Asignada}'})">Sí, ya lo envié</button> <button onclick="$('modal').close()">Todavía no · guardar borrador</button>`)
 }
 async function sharePack(pack,mode){
  let b=data.blocks.find(x=>x.pack===pack),txt=packageText(pack),extra=''
@@ -116,13 +116,13 @@ function outgoing(){
  let packs=[...new Set(data.blocks.filter(b=>b.status==='Asignada').map(b=>b.pack))]
  return packs.map(p=>{
  let bs=data.blocks.filter(b=>b.pack===p),person=bs[0].person
- return `<article><small>PENDIENTE DE ENVÍO · PAQUETE ${p}</small><b>${person} · ${bs.reduce((s,b)=>s+b.keys.length,0)} cartas</b><p>${bs.map(b=>esc(b.name)).join(' + ')}</p><div class=line><button onclick="sharePack(${p},'copy')">Copiar paquete</button><button class=on onclick="sharePack(${p},'wa')">WhatsApp · ${data.phones[person]?person:'elegir contacto'}</button><button onclick="sharePack(${p},'image')">Compartir imagen</button><button onclick="confirmSent(${p})">Confirmar envío</button></div></article>`
+ return `<article><small>BORRADOR · PAQUETE ${p}</small><b>${person} · ${bs.reduce((s,b)=>s+b.keys.length,0)} cartas</b><p>${bs.map(b=>esc(b.name)).join(' + ')}</p><div class=line><button onclick="sharePack(${p},'copy')">Copiar paquete</button><button class=on onclick="sharePack(${p},'wa')">WhatsApp · ${data.phones[person]?person:'elegir contacto'}</button><button onclick="sharePack(${p},'image')">Compartir imagen</button><button onclick="confirmSent(${p})">Confirmar envío</button>${p===data.packs?`<button onclick="if(confirm('¿Anular el borrador y devolver sus cartas a la cola?'))run('cancel',{pack:${p},stamp:'${bs.at(-1).dates.Asignada}'})">Anular borrador</button>`:''}</div></article>`
  }).join('')
 }
-function details(b){return `<small>PAQUETE ${b.pack||'HISTÓRICO'} · BLOQUE ${b.id} · ${b.person} · CICLO ${b.cycle}</small><b>${esc(b.name)}</b>${esc(b.address||'Dirección pendiente')}<p>${b.keys.map(k=>(b.received?.[k]?'✓ '+b.received[k].slice(0,19).replace('T',' ')+' · ':'□ ')+'Torre '+esc(k).replace('-',' · Apto. ')).join('<br>')}</p>`}
+function details(b){return `<small>PAQUETE ${b.pack||'HISTÓRICO'} · ${b.person} · CICLO ${b.cycle}</small><b>${esc(b.name)}</b>${esc(b.address||'Dirección pendiente')}<p>${b.keys.map(k=>(b.received?.[k]?'✓ '+b.received[k].slice(0,19).replace('T',' ')+' · ':'□ ')+'Torre '+esc(k).replace('-',' · Apto. ')).join('<br>')}</p>`}
 function move(id,target,n){if(target!=='Entregada'||confirm('¿Se entregaron las '+n+' cartas del bloque '+id+'?'))run('next',{id,target})}
 function printPack(pack){$('paper').innerHTML=data.blocks.filter(b=>b.pack===pack).map(b=>'<article>'+details(b)+'Asignado el '+b.dates.Asignada.slice(0,10)+'</article>').join('');print()}
-function generate(person){if(confirm('¿Reservar el siguiente paquete para '+person+'?'))run('generate',{person,packs:data.packs})}
+function generate(person){if(confirm('¿Reservar hasta '+sizeChoice+' cartas para '+person+'?'))run('generate',{person,packs:data.packs,size:Number(sizeChoice)})}
 function place(i){let r=data.rows[i];show(`<h2>Conjunto residencial</h2><input id="name" placeholder="Nombre" value="${esc(r?.name||'')}" ${r?'readonly':''}><input id="address" placeholder="Dirección" value="${esc(r?.address||'')}"><p>${r?'':'Pega los apartamentos separados por espacios, así 1-101 1-102 2-101'}</p><textarea id="keys" ${r?'hidden':''}></textarea><button class=on onclick="run('place',{name:$('name').value,address:$('address').value,keys:$('keys').value})">Guardar</button>`)}
 function team(){
  show(`<h2>Personas y accesos</h2><p>El enlace funciona una sola vez durante 24 horas. Renovarlo cierra las sesiones anteriores.</p>

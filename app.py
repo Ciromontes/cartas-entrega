@@ -88,11 +88,31 @@ def reserve_historical(s):
   changed=True
  return changed
 
-def generate(s,person):
+def cancel_draft(s,pack,stamp,actor):
+ blocks=[b for b in s['blocks'] if b['pack']==pack]
+ check(pack and pack==s['packs'] and blocks and blocks[0]['dates']['Asignada']==stamp
+       and all(b['status']=='Asignada' for b in blocks),'Actualiza. Solo puedes anular el último borrador sin enviar.')
+ for b in reversed(blocks):
+  c=s['places'][b['name']]
+  keys=b['keys']
+  if b['cycle']==1:
+   check(c['sequence'][-len(keys):]==keys,'Revisa la secuencia del conjunto')
+   del c['sequence'][-len(keys):]
+   queue=c['late'] if c['base'][keys[0]][0] in (1,2) else c['normal']
+   queue[:0]=keys
+  else:
+   c['pos']-=len(keys)
+  c['turn']-=1
+  s['blocks'].pop()
+ s['packs']-=1
+ s['log'].append([now(),actor,pack,'Borrador anulado. Direcciones devueltas a la cola.'])
+
+def generate(s,person,size=10):
+ check(size in (5,10),'Selecciona cinco o diez cartas')
  check(person in ['Milena','Liliana'],'Elige una encargada')
  s['packs']+=1
  used=set()
- for _ in range(2):
+ for _ in range(size//5):
   places=s['places']
   normal=any(c['normal'] for c in places.values())
   options=[]
@@ -173,7 +193,9 @@ def backup(s):
    sheet.append([n,*k.split('-'),*v,'X' if v[0]=='Entregada' else '',date,['','Asignada','Impresa','Entregada'][old],row['cycle']])
  h=w.create_sheet('Historial')
  h.append(['Paquete','Bloque','Responsable','Conjunto','Ciclo','Torre-Apto','Estado',*steps])
- for b in s['blocks']:h.append([b['pack'],b['id'],b['person'],b['name'],b['cycle'],', '.join(b['keys']),b['status'],*[b['dates'].get(t,'') for t in steps]])
+ for b in s['blocks']:
+  if not b['pack'] or b['status']=='Asignada':continue
+  h.append([b['pack'],b['id'],b['person'],b['name'],b['cycle'],', '.join(b['keys']),b['status'],*[b['dates'].get(t,'') for t in steps]])
  for ws in w:
   ws.freeze_panes='B2'
   ws.auto_filter.ref=ws.dimensions
@@ -268,9 +290,13 @@ def api():
    phones={p:re.sub(r'[ +()-]','',d[p]) for p in ['Milena','Liliana']}
    check(all(not v or re.fullmatch('[1-9][0-9]{7,14}',v) for v in phones.values()),'Usa el indicativo del país y el número completo')
    s['phones']=phones
+  elif op=='cancel':
+   check(manager,'Sin permiso')
+   cancel_draft(s,d['pack'],d['stamp'],actor)
+   blocks=s['blocks']
   elif op=='send':
    pack=[b for b in blocks if b['pack']==d['pack']]
-   check(manager and pack and all(b['status']=='Asignada' for b in pack),'El paquete ya se envió o no está disponible')
+   check(manager and pack and pack[0]['dates']['Asignada']==d.get('stamp') and all(b['status']=='Asignada' for b in pack),'El paquete ya se envió o no está disponible')
    for b in pack:advance(s,b,'En impresión',actor)
   elif op=='next':
    check(d['target']!='En impresión','Confirma el envío del paquete')
@@ -280,7 +306,7 @@ def api():
    else:advance(s,b,d['target'],actor)
   elif op=='generate':
    check(manager and d['packs']==s['packs'],'Actualiza antes de generar')
-   generate(s,d['person'])
+   generate(s,d['person'],d.get('size',5))
    s['log'].append([now(),actor,0,'Paquete '+str(s['packs'])+' · '+d['person']])
    blocks=s['blocks']
   elif op=='place':
