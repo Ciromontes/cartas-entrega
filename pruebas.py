@@ -48,4 +48,28 @@ with tempfile.TemporaryDirectory() as tmp:
  w=openpyxl.load_workbook(io.BytesIO(post('excel').data),read_only=True)
  assert w['Cartas'].max_row==8319
  assert sum(r[7]=='X' for r in w['Cartas'].values)==220
- print('OK')
+ import base64
+ before=post('read').json
+ assert before['rate']==5
+ file=base64.b64encode(post('excel').data).decode()
+ assert post('preview',file=file).json['done']==220
+ assert post('preview',file='invalido').status_code==400
+ assert post('undo',id=b['id'],keys=b['keys'],reason='Ensayo').json['rate']==0
+ invite=post('invite',name='Ana',profile='Repartidor').json['invite']
+ driver=a.app.test_client()
+ assert driver.post('/api',json=dict(op='accept',invite=invite)).json['blocks']==[]
+ assert other.post('/api',json=dict(op='accept',invite=invite)).status_code==400
+ uid=next(iter(post('read').json['users']))
+ assert post('driver',id=b['id'],uid=uid).status_code==200
+ assert len(driver.post('/api',json=dict(op='read')).json['blocks'])==1
+ assert driver.post('/api',json=dict(op='next',id=b['id'],target='Entregada',keys=b['keys'][:4])).status_code==200
+ assert post('read').json['rate']==4
+ assert post('disable',uid=uid).status_code==200
+ assert driver.post('/api',json=dict(op='read')).status_code==401
+ rev=post('read').json['revision']
+ assert post('restore',file=file,revision=rev).json['rate']==5
+ assert post('rollback').json['rate']==4
+ assert client.get('/').status_code==200
+ print('OK · alta, revocación, entrega parcial, corrección y recuperación')
+
+

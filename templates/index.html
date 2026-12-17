@@ -2,13 +2,13 @@
 <style>
 *{box-sizing:border-box}body{background:#f4f5ee;color:#153b35;font:16px/1.5 system-ui;margin:0}main{max-width:1060px;margin:auto;padding:24px}header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{margin-bottom:24px}strong{font: bold 30px Georgia}h1{font:38px Georgia;margin:25px 0 12px}button,input,select,textarea{border:1px solid #cad6ce;background:white;border-radius:10px;color:inherit;padding:12px;font:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover,.on{background:#145e50;color:white}nav{justify-content:start}nav button{border:0}article,section{background:white;border:1px solid #e1e6df;border-radius:18px;padding:20px;margin:12px 0}section{background:#103f37;color:white}section button{color:#103f37;background:#cef68d}b{display:block;font-size:24px}small{opacity:.8}progress{width:100%;accent-color:#279477;height:13px}section progress{accent-color:#cef68d}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px}.grid article{margin:0}p{margin:10px 0}#paper{display:none}textarea{width:100%}dialog{border:0;border-radius:16px;width:min(92%,680px);color:inherit}dialog::backdrop{background:#103f3799}.tag{display:inline-block;background:#eef3ed;padding:8px;border-radius:8px;margin:3px;font-size:14px}.Entregada{background:#c2f0ce}.Reserva,.Asignada{background:#ffe4a6}.Impresa,.En{background:#c8defa}#note{color:#af3919}
 @media print{main,dialog{display:none!important}#paper{display:block}body{background:white}article{break-inside:avoid}}
-</style><main><header><strong>✉ Cartas</strong><div id="who"></div></header><nav></nav><p id="note"></p><div id="view"></div></main><div id="paper"></div><dialog id="modal"></dialog>
+</style><main><header><strong>✉ Cartas</strong><div id="who"></div></header><nav></nav><p id="alerts" role="status"></p><p id="note"></p><div id="view"></div></main><div id="paper"></div><dialog id="modal"></dialog>
 <script>
-const $=id=>document.getElementById(id),esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),token=location.hash.slice(1),steps=['Asignada','En impresión','Impresa','En camino','Entregada']
+const $=id=>document.getElementById(id),esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),token=location.hash.startsWith('#alta=')?'':location.hash.slice(1),steps=['Asignada','En impresión','Impresa','En camino','Entregada']
 let data,page='',filter='Activos',busy=false
 async function api(op,d={}){
  let r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,token,...d})})
- if(r.status===401){login();return}
+ if(r.status===401){data=null;$('modal').close();$('who').innerHTML='';document.querySelector('nav').innerHTML='';$('alerts').textContent='';login();return}
  if(!r.ok)throw Error(await r.text())
  return op==='excel'?r.blob():r.json()
 }
@@ -23,35 +23,43 @@ async function run(op='read',d={}){
  if(op==='excel'){let a=document.createElement('a');a.href=URL.createObjectURL(x);a.download='copiade seguridad cartas '+new Date(Date.now()-18000000).toISOString().slice(0,10)+'.xlsx';a.click();return}
  if(op==='link'){let url=location.href.split('#')[0]+'#'+x.token;prompt('Copia el enlace privado para el mensajero · 7 días',url);return}
  if(op==='inventory'){show('<h2>'+esc(d.name)+'</h2>Torre – apartamento · estado<p>'+Object.entries(x).map(([k,v])=>'<span class="tag '+v[0]+'">'+esc(k)+' · '+v[0]+' '+esc(v[3])+'</span>').join('')+'</p>');return}
+ if(data&&op==='read'){
+  let old=new Map(data.blocks.map(b=>[b.id,b]))
+  let changed=x.blocks.find(b=>!old.has(b.id)||old.get(b.id).status!==b.status||old.get(b.id).driver!==b.driver)
+  if(changed)$('alerts').textContent='Nueva actividad · Bloque '+changed.id+' · '+changed.name+' · '+changed.status
+ }
  data=x
  if(op==='generate'){page='Paquetes';filter='Activos'}
- if(['send','phones','place'].includes(op))$('modal').close()
+ if(['send','phones','place','next','undo','restore','rollback'].includes(op))$('modal').close()
  draw()
  }catch(e){$('note').textContent=e.message;if($('modal').open)alert(e.message)}finally{busy=false}
 }
 function show(html){$('modal').innerHTML='<button onclick="this.parentNode.close()">Cerrar</button>'+html;$('modal').showModal()}
 function change(p){page=p;draw()}
 function draw(){
- let {role,rows,blocks,rate}=data,admin=role==='Admin',courier=role==='Mensajero'
+ let {role,rows,blocks,rate}=data,admin=role==='Admin',manager=admin||role==='Gestor',courier=['Mensajero','Repartidor'].includes(role)
  page=page||(rows?'Panel':'Paquetes')
- $('who').innerHTML=role+(' · <button onclick="run(\'exit\')">Salir</button>')
+ $('who').innerHTML=esc(data.actor)+' · '+(admin?'Superadmin':role)+(' · <button onclick="run(\'exit\')">Salir</button>')
  document.querySelector('nav').innerHTML=rows?['Panel','Paquetes','Historial'].map(p=>`<button class="${page===p?'on':''}" onclick="change('${p}')">${p}</button>`).join('')+'<button onclick="run(\'excel\')">↓ Excel</button>':''
- let html=admin&&page!=='Historial'?`<section class=line><div><b>Asignar un paquete</b>Hasta 10 cartas · dos bloques de 5</div><div>${['Milena','Liliana'].map(p=>`<button onclick="generate('${p}')">+ ${p}</button>`).join(' ')}</div></section>`:''
- if(role==='Consulta')document.querySelector('nav').lastElementChild.remove()
+ let html=manager&&page!=='Historial'?`<section class=line><div><b>Asignar un paquete</b>Hasta 10 cartas · dos bloques de 5</div><div>${['Milena','Liliana'].map(p=>`<button onclick="generate('${p}')">+ ${p}</button>`).join(' ')}</div></section>`:''
+ if(rows&&!admin)document.querySelector('nav').lastElementChild.remove()
  if(admin&&page!=='Historial')html+='<button onclick="contacts()">Configurar WhatsApp</button>'+outgoing()
+ if(role==='Gestor'&&page!=='Historial')html+=outgoing()
+ if(admin)html+='<button onclick="team()">Personas</button> <button onclick="restoreDialog()">Restaurar</button> <button onclick="audit()">Movimientos</button>'
+ html+=notices()
  if(page==='Panel'){
  let sum=k=>rows.reduce((s,r)=>s+r[k],0),total=sum('total'),done=sum('first'),left=total-done
  html+=`<h1>Primera cobertura</h1><article><div class=line><b>${(100*done/total).toFixed(2)} %</b>${done} de ${total} apartamentos</div><progress max=${total} value=${done}></progress><div class=line><div><b>${left}</b>Pendientes</div><div><b>${sum('late')}</b>En reserva</div><div><b>${rate}</b>Nuevas entregas · 30 días</div></div><p>Tiempo restante · ${left===0?'Cobertura completa':rate?Math.ceil(left/rate*30)+' días ≈ '+(left/rate*30/365).toFixed(2)+' años':'Aún no hay entregas recientes para estimar'}</p><small>Solo cuentan primeras entregas confirmadas. El primer mes puede subestimar el ritmo.</small></article>
- <div class=line><h1>Conjuntos</h1>${admin?'<button onclick="place()">+ Nuevo conjunto</button>':''}</div><p>Inventario único · Álamo y Teka tienen un 507 repetido en torre 10. Los posibles 505 requieren verificación.</p><div class=grid>${rows.map((r,i)=>`<article><small>CICLO ${r.cycle} · ${r.late} en reserva</small><b>${esc(r.name)}</b><small>${esc(r.address||'Dirección pendiente')}</small><progress value=${r.done} max=${r.total}></progress><p>${r.done} de ${r.total} · ${(100*r.done/r.total).toFixed(2)} % · faltan ${r.total-r.done}</p><button onclick="run('inventory',{name:data.rows[${i}].name})">Ver aptos.</button> ${admin?`<button onclick="place(${i})">Dirección</button>`:''}</article>`).join('')}</div>`
+ ${charts()}<div class=line><h1>Conjuntos</h1>${admin?'<button onclick="place()">+ Nuevo conjunto</button>':''}</div><p>Inventario único · Álamo y Teka tienen un 507 repetido en torre 10. Los posibles 505 requieren verificación.</p><div class=grid>${rows.map((r,i)=>`<article><small>CICLO ${r.cycle} · ${r.late} en reserva</small><b>${esc(r.name)}</b><small>${esc(r.address||'Dirección pendiente')}</small><progress value=${r.done} max=${r.total}></progress><p>${r.done} de ${r.total} · ${(100*r.done/r.total).toFixed(2)} % · faltan ${r.total-r.done}</p><button onclick="run('inventory',{name:data.rows[${i}].name})">Ver aptos.</button> ${admin?`<button onclick="place(${i})">Dirección</button>`:''}</article>`).join('')}</div>`
  }else{
  let history=page==='Historial'
  html+='<h1>'+(courier?'Tu entrega':page)+'</h1>'
- if(!history&&!courier)html+='<p>'+['Activos',...steps].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?b.status!=='Entregada':b.status===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
- let list=blocks.filter(b=>history||courier||(filter==='Activos'?b.status!=='Entregada':b.status===filter))
+ if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?b.status!=='Entregada':b.status===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
+ let list=blocks.filter(b=>history||role==='Mensajero'||(filter==='Activos'?b.status!=='Entregada':b.status===filter))
  html+='<div class=grid>'+(list.map(b=>{
  let next=steps[steps.indexOf(b.status)+1],can=role!=='Consulta'&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
- return `<article>${details(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>k+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
- ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length})">${next==='Entregada'?'Paquete entregado · '+b.keys.length:next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
+ return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>k+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
+ ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Confirmar pendientes · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
  ${role!=='Consulta'&&!courier&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
  ${b.pack&&!courier?`<button onclick="printPack(${b.pack})">Imprimir paquete</button>`:''}</article>`
  }).join('')||'<p>Sin bloques en esta vista.</p>')+'</div>'
@@ -111,10 +119,84 @@ function outgoing(){
  return `<article><small>PENDIENTE DE ENVÍO · PAQUETE ${p}</small><b>${person} · ${bs.reduce((s,b)=>s+b.keys.length,0)} cartas</b><p>${bs.map(b=>esc(b.name)).join(' + ')}</p><div class=line><button onclick="sharePack(${p},'copy')">Copiar paquete</button><button class=on onclick="sharePack(${p},'wa')">WhatsApp · ${data.phones[person]?person:'elegir contacto'}</button><button onclick="sharePack(${p},'image')">Compartir imagen</button><button onclick="confirmSent(${p})">Confirmar envío</button></div></article>`
  }).join('')
 }
-function details(b){return `<small>PAQUETE ${b.pack||'HISTÓRICO'} · BLOQUE ${b.id} · ${b.person} · CICLO ${b.cycle}</small><b>${esc(b.name)}</b>${esc(b.address||'Dirección pendiente')}<p>${b.keys.map(k=>'□ Torre '+esc(k).replace('-',' · Apto. ')).join('<br>')}</p>`}
+function details(b){return `<small>PAQUETE ${b.pack||'HISTÓRICO'} · BLOQUE ${b.id} · ${b.person} · CICLO ${b.cycle}</small><b>${esc(b.name)}</b>${esc(b.address||'Dirección pendiente')}<p>${b.keys.map(k=>(b.received?.[k]?'✓ '+b.received[k].slice(0,19).replace('T',' ')+' · ':'□ ')+'Torre '+esc(k).replace('-',' · Apto. ')).join('<br>')}</p>`}
 function move(id,target,n){if(target!=='Entregada'||confirm('¿Se entregaron las '+n+' cartas del bloque '+id+'?'))run('next',{id,target})}
 function printPack(pack){$('paper').innerHTML=data.blocks.filter(b=>b.pack===pack).map(b=>'<article>'+details(b)+'Asignado el '+b.dates.Asignada.slice(0,10)+'</article>').join('');print()}
 function generate(person){if(confirm('¿Reservar el siguiente paquete para '+person+'?'))run('generate',{person,packs:data.packs})}
 function place(i){let r=data.rows[i];show(`<h2>Conjunto residencial</h2><input id="name" placeholder="Nombre" value="${esc(r?.name||'')}" ${r?'readonly':''}><input id="address" placeholder="Dirección" value="${esc(r?.address||'')}"><p>${r?'':'Pega los apartamentos separados por espacios, así 1-101 1-102 2-101'}</p><textarea id="keys" ${r?'hidden':''}></textarea><button class=on onclick="run('place',{name:$('name').value,address:$('address').value,keys:$('keys').value})">Guardar</button>`)}
-run();setInterval(()=>{if(data&&!document.hidden&&!$('modal').open)run()},15000)
+function team(){
+ show(`<h2>Personas y accesos</h2><p>El enlace funciona una sola vez durante 24 horas. Renovarlo cierra las sesiones anteriores.</p>
+ <input id="uname" placeholder="Nombre"><select id="profile">${['Consulta','Gestor','Seguimiento','Milena','Liliana','Repartidor'].map(r=>'<option value="'+r+'">'+(r==='Milena'||r==='Liliana'?'Impresión · ':'')+r+'</option>').join('')}</select>
+ <button class=on onclick="invite()">Crear enlace</button>
+ ${Object.entries(data.users).map(([id,u])=>`<article><b>${esc(u.name)}</b>${u.role} · ${u.active?'Activo':'Inactivo'}<p><button onclick="editUser('${id}')">Editar rol / renovar</button> ${u.active?`<button onclick="disableUser('${id}')">Revocar</button>`:''}</p></article>`).join('')}`)
+}
+function editUser(id){
+ let u=data.users[id];$('uname').value=u.name;$('profile').value=u.role
+ $('uname').dataset.uid=id;$('uname').focus()
+}
+async function disableUser(uid){
+ if(!confirm('¿Cerrar su acceso?'))return
+ try{await api('disable',{uid});$('modal').close();await run()}catch(e){alert(e.message)}
+}
+async function invite(){
+ try{
+ let x=await api('invite',{uid:$('uname').dataset.uid,name:$('uname').value,profile:$('profile').value})
+ if(!x)return
+ show('<h2>Invitación privada</h2>Comparte solo con la persona indicada. Abrir el enlace inicia sesión.<textarea readonly rows=4 id="inv">'+location.origin+'/#alta='+x.invite+'</textarea><button onclick="copyInvitation()">Copiar enlace</button>')
+ await run()
+ }catch(e){alert(e.message)}
+}
+async function copyInvitation(){try{await navigator.clipboard.writeText($('inv').value);alert('Enlace copiado')}catch{$('inv').select()}}
+function options(b){
+ let got=b.received||{},driver=data.drivers?.[b.driver],admin=['Admin','Seguimiento','Gestor'].includes(data.role)
+ let txt=driver?'<p>Mensajero · '+esc(driver)+'</p>':''
+ if(b.status==='En camino'&&data.drivers&&Object.keys(data.drivers).length)txt+=`<select onchange="if(this.value)run('driver',{id:${b.id},uid:this.value})"><option value="">Asignar mensajero</option>${Object.entries(data.drivers).map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>`
+ if(b.status==='En camino'&&(admin||['Mensajero','Repartidor'].includes(data.role)))txt+=`<button onclick="choose(${b.id},false)">Entrega parcial</button>`
+ if(admin&&Object.keys(got).length)txt+=`<button onclick="choose(${b.id},true)">Corregir entrega</button>`
+ return txt
+}
+function choose(id,undo){
+ let b=data.blocks.find(x=>x.id===id)
+ show(`<h2>${undo?'Reabrir apartamentos':'Selecciona los entregados'}</h2>${b.keys.filter(k=>!!b.received?.[k]===undo).map(k=>`<p><label><input type=checkbox value="${esc(k)}"> Torre ${esc(k).replace('-',' · Apto ')}</label></p>`).join('')}<button class=on onclick="submitKeys(${id},${undo})">Confirmar selección</button>`)
+}
+function submitKeys(id,undo){
+ let keys=Array.from(document.querySelectorAll('dialog input:checked'),el=>el.value)
+ if(!keys.length)return
+ let reason=undo?prompt('Motivo de la corrección'):''
+ if(undo&&!reason)return
+ run(undo?'undo':'next',{id,target:'Entregada',keys,reason})
+}
+function charts(){
+ let series=Object.entries(data.months).sort(),max=Math.max(1,...Object.values(data.months)),sum=0
+ return '<article><b>Entregas por mes</b><small>Todos los ciclos · excluye el histórico sin fecha</small>'+ (series.map(([m,n])=>`<p>${m} · ${n} cartas · acumulado ${sum+=n}<progress max="${max}" value="${n}"></progress></p>`).join('')||'<p>La primera entrega confirmada iniciará la gráfica.</p>')+'</article>'
+}
+function restoreDialog(){
+ show(`<h2>Restaurar respaldo</h2><p>Selecciona un Excel original de esta versión. Se recuperará la instantánea firmada al descargarlo. Las ediciones manuales no se importan. Las cuentas se conservan.</p><input type=file accept=".xlsx" onchange="previewFile(this.files[0])">${data.rollback?'<p><button onclick="rollback()">Volver al estado anterior a la restauración</button></p>':''}`)
+}
+function rollback(){if(confirm('Se reemplazarán los cambios posteriores a la restauración. ¿Continuar?'))run('rollback')}
+function previewFile(f){
+ if(!f)return
+ let reader=new FileReader()
+ reader.onload=async()=>{
+ try{
+ let file=reader.result.split(',')[1],revision=data.revision,x=await api('preview',{file})
+ if(confirm('La copia contiene '+x.packs+' paquetes y '+x.done+' entregas en ciclos actuales. ¿Reemplazar el territorio actual?'))run('restore',{file,revision})
+ }catch(e){alert(e.message)}
+ }
+ reader.readAsDataURL(f)
+}
+function audit(){show('<h2>Últimos movimientos</h2>'+[...data.audit].reverse().map(row=>'<p>'+row.map(esc).join(' · ')+'</p>').join(''))}
+function notices(){
+ let pending=data.blocks.filter(b=>b.status!=='Entregada')
+ let total=pending.reduce((n,b)=>n+b.keys.length-Object.keys(b.received||{}).length,0)
+ if(!total)return ''
+ return `<article class=line aria-live="polite"><span>${pending.length} bloques pendientes · ${total} cartas</span><button onclick="filter='Activos';change('Paquetes')">Ver pendientes</button></article>`
+}
+
+if(location.hash.startsWith('#alta=')){
+ let invite=location.hash.slice(6);window.history.replaceState(null,'','/')
+ run('accept',{invite})
+}else run();setInterval(()=>{if(data&&!document.hidden&&!$('modal').open)run()},15000)
 </script></html>
+
+

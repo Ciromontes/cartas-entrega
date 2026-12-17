@@ -1,3 +1,4 @@
+import operaciones as ops
 import os,json,random,secrets,sqlite3,io,re
 from pathlib import Path
 from datetime import datetime,timedelta,timezone
@@ -20,7 +21,7 @@ app.config['SESSION_REFRESH_EACH_REQUEST']=False
 @app.get('/manifest.webmanifest')
 def manifest():
  return jsonify(name='Cartas · Territorio',short_name='Cartas',display='standalone',start_url='/',theme_color='#103f37',background_color='#f4f5ee',icons=[dict(src=f'/static/icon{i}.png',sizes=f'{i}x{i}',type='image/png') for i in (192,512)])
-app.config.update(SESSION_COOKIE_SECURE=cloud,SESSION_COOKIE_SAMESITE='Strict',MAX_CONTENT_LENGTH=100000)
+app.config.update(SESSION_COOKIE_SECURE=cloud,SESSION_COOKIE_SAMESITE='Strict',MAX_CONTENT_LENGTH=5000000)
 sign=URLSafeTimedSerializer(key,salt='bloque')
 def now():return datetime.now(timezone(timedelta(hours=-5))).isoformat(timespec='seconds')
 def check(ok,msg):
@@ -62,7 +63,7 @@ def state(write=False):
  if db:
   import psycopg
   con=psycopg.connect(db,prepare_threshold=None)
- else:con=sqlite3.connect(root/'cartas.db',timeout=15)
+ else:con=sqlite3.connect(root/'territorio-v2.db',timeout=15)
  with closing(con):
   if not db:con.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
   con.execute('CREATE TABLE IF NOT EXISTS territorio(id integer primary key, valor text)')
@@ -124,15 +125,23 @@ def summary(s):
   first=total if c['cycle']>1 else len(c['done'])
   rows.append(dict(name=n,total=total,first=first,done=len(c['done']),cycle=c['cycle'],late=len(c['late']),address=c['address']))
  since=(datetime.fromisoformat(now())-timedelta(days=30)).isoformat()
- rate=sum(len(b['keys']) for b in s['blocks'] if b['cycle']==1 and b['dates'].get('Entregada','')>=since)
- return dict(rows=rows,rate=rate,packs=s['packs'])
+ months={}
+ rate=0
+ for b in s['blocks']:
+  for stamp in ops.receipts(b).values():
+   month=stamp[:7]
+   months[month]=months.get(month,0)+1
+   if b['cycle']==1 and stamp>=since:rate+=1
+ return dict(rows=rows,rate=rate,packs=s['packs'],months=months)
 
 def inventory(s,n):
  c=s['places'][n]
  result={k:['Entregada' if k in c['done'] else 'Reserva' if k in c['late'] else 'Disponible','','','Antes de diciembre de 2026' if c['cycle']==1 and v[0]==3 else ''] for k,v in c['base'].items()}
  for b in s['blocks']:
   if b['name']==n and b['cycle']==c['cycle']:
-   for k in b['keys']:result[k]=[b['status'],b['person'],b['pack'],b['dates'].get('Entregada','')]
+   for k in b['keys']:
+    date=ops.receipts(b).get(k,'')
+    result[k]=['Entregada' if date else b['status'],b['person'],b['pack'],date]
  return result
 
 def backup(s):
@@ -156,6 +165,12 @@ def backup(s):
   ws.freeze_panes='B2'
   ws.auto_filter.ref=ws.dimensions
   for cell in ws[1]:ws.column_dimensions[cell.column_letter].width=42 if cell.value=='Torre-Apto' else 28
+ signed=ops.snapshot(s,key)
+ hidden=w.create_sheet('Recuperación')
+ hidden.sheet_state='veryHidden'
+ for i in range(0,len(signed),24000):hidden.append([signed[i:i+24000]])
+ audit=w.create_sheet('Movimientos')
+ for row in s['log']:audit.append(row)
  buf=io.BytesIO()
  w.save(buf)
  buf.seek(0)
@@ -192,29 +207,68 @@ def api():
    session.permanent=True
    session['courier']=token
   role='Mensajero'
- if not role:return {},401
- admin=role in ['Admin','Seguimiento']
- viewer=role=='Consulta'
- with state(op in ['send','phones','generate','next','place']) as s:
-  if role=='Mensajero':blocks=[s['blocks'][bid-1]]
+ if not role and op!='accept':return {},401
+ with state(op not in ('read','inventory','link','excel','preview')) as s:
+  role,actor=ops.identity(s,d,role,now)
+  manager=role in ('Admin','Gestor')
+  admin=manager or role=='Seguimiento'
+  viewer=role=='Consulta'
+  users=s['users']
+  if op in ('invite','disable'):
+   check(role=='Admin','Solo superadministrador')
+   expiry=(datetime.fromisoformat(now())+timedelta(hours=24)).isoformat()
+   return dict(invite=ops.manage(s,d,now,expiry))
+  if op in ('preview','restore'):
+   check(role=='Admin','Solo superadministrador')
+   saved=ops.recover(d['file'],key)
+   if op=='preview':return dict(packs=saved['packs'],done=sum(len(c['done']) for c in saved['places'].values()))
+   check(d.get('revision')==ops.digest(json.dumps(s['log'])+str(s['packs'])),'Actualiza antes de restaurar')
+   s['previous']=ops.snapshot(s,key)
+   s.update(saved)
+   s['epoch']=secrets.token_hex(12)
+   s['log'].append([now(),actor,0,'Restauración Excel'])
+  if op=='rollback':
+   check(role=='Admin' and s.get('previous'),'No hay restauración anterior')
+   from itsdangerous import URLSafeSerializer
+   s.update(URLSafeSerializer(key,salt='respaldo-v2').loads(s.pop('previous')))
+   s['epoch']=secrets.token_hex(12)
+   s['log'].append([now(),actor,0,'Restauración revertida'])
+  if role=='Mensajero':
+   check(isinstance(bid,list) and bid[0]==s.get('epoch','') and 0<bid[1]<=len(s['blocks']),'Solicita un enlace nuevo')
+   blocks=[s['blocks'][bid[1]-1]]
+   check(bid[2]==blocks[0].get('serial',0),'Enlace revocado')
+  elif role=='Repartidor':
+   blocks=[b for b in s['blocks'] if b.get('driver')==session['uid'] and b['status'] in ('En camino','Entregada')]
   else:blocks=[b for b in s['blocks'] if admin or viewer or (b['person']==role and b['status']!='Asignada')]
-  if op=='phones':
+  if op in ('driver','undo'):
+   b=next((b for b in blocks if b['id']==d['id']),None)
+   check(b and (admin or (op=='driver' and role in ('Milena','Liliana'))),'Sin permiso')
+   if op=='driver':
+    u=users.get(d['uid'])
+    check(u and u['active'] and u['role']=='Repartidor' and b['status']=='En camino','Revisa el mensajero')
+    b['driver']=d['uid']
+    s['log'].append([now(),actor,b['id'],'Mensajero '+u['name']])
+   else:ops.deliver(s,b,d,actor,now)
+   b['serial']=b.get('serial',0)+1
+  elif op=='phones':
    check(role=='Admin','Sin permiso')
    phones={p:re.sub(r'[ +()-]','',d[p]) for p in ['Milena','Liliana']}
    check(all(not v or re.fullmatch('[1-9][0-9]{7,14}',v) for v in phones.values()),'Usa el indicativo del país y el número completo')
    s['phones']=phones
   elif op=='send':
    pack=[b for b in blocks if b['pack']==d['pack']]
-   check(role=='Admin' and pack and all(b['status']=='Asignada' for b in pack),'El paquete ya se envió o no está disponible')
-   for b in pack:advance(s,b,'En impresión',role)
+   check(manager and pack and all(b['status']=='Asignada' for b in pack),'El paquete ya se envió o no está disponible')
+   for b in pack:advance(s,b,'En impresión',actor)
   elif op=='next':
    check(d['target']!='En impresión','Confirma el envío del paquete')
    b=next((b for b in blocks if b['id']==d['id']),None)
-   check(b and (admin or (role=='Mensajero' and d['target']=='Entregada') or (role in ['Milena','Liliana'] and d['target']!='Entregada')),'Sin permiso')
-   advance(s,b,d['target'],role)
+   check(b and (admin or (role in ('Mensajero','Repartidor') and d['target']=='Entregada') or (role in ['Milena','Liliana'] and d['target']!='Entregada')),'Sin permiso')
+   if d['target']=='Entregada':ops.deliver(s,b,d,actor,now)
+   else:advance(s,b,d['target'],actor)
   elif op=='generate':
-   check(role=='Admin' and d['packs']==s['packs'],'Actualiza antes de generar')
+   check(manager and d['packs']==s['packs'],'Actualiza antes de generar')
    generate(s,d['person'])
+   s['log'].append([now(),actor,0,'Paquete '+str(s['packs'])+' · '+d['person']])
    blocks=s['blocks']
   elif op=='place':
    check(role=='Admin','Acceso restringido')
@@ -231,14 +285,23 @@ def api():
    s['places'][n]['address']=addr
   elif op in ('excel','inventory'):
    check(admin or (viewer and op=='inventory'),'Acceso restringido')
-   if op=='excel':return backup(s)
+   if op=='excel':
+    check(role=='Admin','Solo superadministrador')
+    return backup(s)
    return jsonify(inventory(s,d['name']))
   elif op=='link':
-   check(not viewer and role!='Mensajero' and any(b['id']==d['id'] and b['status']=='En camino' for b in blocks),'Bloque no disponible')
-   return dict(token=sign.dumps(d['id']))
+   check(not viewer and role not in ('Mensajero','Repartidor') and any(b['id']==d['id'] and b['status']=='En camino' for b in blocks),'Bloque no disponible')
+   return dict(token=sign.dumps([s.get('epoch',''),d['id'],s['blocks'][d['id']-1].get('serial',0)]))
   result=summary(s) if admin or viewer else {}
-  if role=='Admin':result['phones']=s.get('phones',{})
+  result['actor']=actor
+  if admin or role in ('Milena','Liliana'):
+   result['drivers']={i:u['name'] for i,u in users.items() if u['active'] and u['role']=='Repartidor'}
+  if role=='Admin':
+   result.update(users={i:{k:u[k] for k in ('name','role','active')} for i,u in users.items()},audit=s['log'][-100:],rollback=bool(s.get('previous')),revision=ops.digest(json.dumps(s['log'])+str(s['packs'])))
+  if manager:result['phones']=s.get('phones',{})
   result.update(role=role,blocks=[dict(b,address=s['places'][b['name']]['address']) for b in reversed(blocks)])
   return jsonify(result)
 if __name__=='__main__':app.run(port=5187)
+
+
 
