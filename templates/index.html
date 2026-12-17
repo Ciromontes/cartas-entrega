@@ -49,6 +49,7 @@ function draw(){
  if(admin&&page!=='Historial')html+='<button onclick="contacts()">Configurar WhatsApp</button>'+outgoing()
  if(role==='Gestor'&&page!=='Historial')html+=outgoing()
  if(admin)html+='<button onclick="team()">Personas</button> <button onclick="restoreDialog()">Restaurar</button> <button onclick="audit()">Movimientos</button>'
+ if(role==='Gestor')html+='<button onclick="createDriver()">Crear repartidor</button>'
  if(rows&&!admin)html+='<button onclick="audit()">Movimientos</button>'
  if(page==='Panel')html+=dashboard()
  html+=notices()
@@ -64,7 +65,7 @@ function draw(){
  html+='<div class=grid>'+(list.map(b=>{
  let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&!readonly&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
  return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>(k==='Asignada'?'Generación':k==='En impresión'?'Envío a impresión':k==='En camino'?'Entrega al repartidor':k)+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
- ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Confirmar pendientes · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
+ ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Entregadas · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
  ${!readonly&&!courier&&!b.pause&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
  ${b.pack&&!readonly&&!courier?`<button onclick="printPack(${b.pack})">Imprimir paquete</button>`:''}</article>`
  }).join('')||'<p>Sin paquetes en esta vista.</p>')+'</div>'
@@ -177,7 +178,8 @@ function dashboard(){
 }
 function handoff(id){
  let items=Object.entries(data.drivers||{}).map(([uid,name])=>`<option value="${uid}">${esc(name)}</option>`).join('')
- show(`<h2>Entrega al repartidor</h2><p>Selecciona su perfil para que vea el paquete en su cuenta.</p><select id="recipient"><option value="">Otro · registrar por nombre</option>${items}</select><p><input id="otherName" placeholder="Nombre si no tiene perfil"></p><button class=on onclick="run('next',{id:${id},target:'En camino',uid:$('recipient').value,driverName:$('otherName').value})">Confirmar entrega al repartidor</button>`)
+ if(!items){show('<h2>Falta registrar al repartidor</h2>Pide al gestor que cree su perfil antes de entregar los sobres.');return}
+ show(`<h2>Entrega al repartidor</h2><select id="recipient"><option value="">Selecciona un repartidor</option>${items}</select><p>Confirma cuando le hayas entregado los sobres.</p><button class=on onclick="run('next',{id:${id},target:'En camino',uid:$('recipient').value})">Confirmar entrega al repartidor</button>`)
 }
 function control(id,op){
  const b=data.blocks.find(b=>b.id===id)
@@ -186,10 +188,16 @@ function control(id,op){
  if(reason?.trim())run(op,{id,status:b.status,reason})
 }
 
-function move(id,target,n){if(target==='En camino'){handoff(id);return}if(target!=='Entregada'||confirm('¿Se entregaron las '+n+' cartas del bloque '+id+'?'))run('next',{id,target})}
+function undoPrint(id){
+ if(confirm('¿Devolver este grupo a En impresión?'))run('back',{id,status:'Impresa',reason:'Impresión marcada por error'})
+}
+function move(id,target,n){if(target==='En camino'){handoff(id);return}if(target!=='Entregada'||confirm('¿Confirmas la entrega de '+n+' cartas del paquete '+data.blocks.find(b=>b.id===id).pack+'? Esta acción es definitiva.'))run('next',{id,target})}
 function printPack(pack){$('paper').innerHTML=data.blocks.filter(b=>b.pack===pack).map(b=>'<article>'+details(b)+'Asignado el '+b.dates.Asignada.slice(0,10)+'</article>').join('');print()}
 function generate(person){if(confirm('¿Reservar hasta '+sizeChoice+' cartas para '+person+'?'))run('generate',{person,packs:data.packs,size:Number(sizeChoice)})}
 function place(i){let r=data.rows[i];show(`<h2>Conjunto residencial</h2><input id="name" placeholder="Nombre" value="${esc(r?.name||'')}" ${r?'readonly':''}><input id="address" placeholder="Dirección" value="${esc(r?.address||'')}"><p>${r?'':'Pega los apartamentos separados por espacios, así 1-101 1-102 2-101'}</p><textarea id="keys" ${r?'hidden':''}></textarea><button class=on onclick="run('place',{name:$('name').value,address:$('address').value,keys:$('keys').value})">Guardar</button>`)}
+function createDriver(){
+ show(`<h2>Crear repartidor</h2><input id="uname" placeholder="Nombre del repartidor"><input type=hidden id="profile" value="Repartidor"><button class=on onclick="invite()">Crear enlace personal</button>`)
+}
 function team(){
  show(`<h2>Personas y accesos</h2><p>El enlace funciona durante 14 días y permite varios ingresos. Renovarlo cierra las sesiones anteriores.</p>
  <input id="uname" placeholder="Nombre"><select id="profile">${['Consulta','Gestor','Seguimiento','Milena','Liliana','Repartidor'].map(r=>'<option value="'+r+'">'+(r==='Milena'||r==='Liliana'?'Impresión · ':'')+r+'</option>').join('')}</select>
@@ -219,25 +227,22 @@ function options(b){
  const manager=['Admin','Gestor'].includes(data.role)
  if(b.pack&&data.clock)txt+='<p>Desde generación · '+duration(elapsed(b))+'</p>'
  if(b.pause)return txt+`<p class=tag>En pausa · ${esc(b.pause.reason)} · ${b.pause.at.slice(0,16).replace('T',' ')}</p>`+(manager?`<button onclick="control(${b.id},'resume')">Reanudar</button>`:'')
+ if(['Milena','Liliana'].includes(data.role)&&b.status==='Impresa')txt+=`<button onclick="undoPrint(${b.id})">Deshacer impresión</button>`
  if(manager&&steps.slice(1,4).includes(b.status)){
   txt+=`<button onclick="control(${b.id},'pause')">Pausar</button>`
   if(!Object.keys(got).length)txt+=`<button onclick="control(${b.id},'back')">Retroceder</button>`
  }
  if(b.status==='En camino'&&data.drivers&&Object.keys(data.drivers).length)txt+=`<select onchange="if(this.value)run('driver',{id:${b.id},uid:this.value})"><option value="">Asignar mensajero</option>${Object.entries(data.drivers).map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>`
- if(b.status==='En camino'&&(admin||['Mensajero','Repartidor'].includes(data.role)))txt+=`<button onclick="choose(${b.id},false)">Entrega parcial</button>`
- if(admin&&Object.keys(got).length)txt+=`<button onclick="choose(${b.id},true)">Corregir entrega</button>`
+ if(b.status==='En camino'&&(admin||['Mensajero','Repartidor'].includes(data.role)))txt+=`<button onclick="choose(${b.id})">Entrega parcial</button>`
  return txt
 }
-function choose(id,undo){
- let b=data.blocks.find(x=>x.id===id)
- show(`<h2>${undo?'Reabrir apartamentos':'Selecciona los entregados'}</h2>${b.keys.filter(k=>!!b.received?.[k]===undo).map(k=>`<p><label><input type=checkbox value="${esc(k)}"> Torre ${esc(k).replace('-',' · Apto ')}</label></p>`).join('')}<button class=on onclick="submitKeys(${id},${undo})">Confirmar selección</button>`)
+function choose(id){
+ const b=data.blocks.find(x=>x.id===id)
+ show(`<h2>Selecciona los entregados</h2>${b.keys.filter(k=>!b.received?.[k]).map(k=>`<p><label><input type=checkbox value="${esc(k)}"> Torre ${esc(k).replace('-',' · Apto ')}</label></p>`).join('')}<button class=on onclick="submitKeys(${id})">Confirmar selección</button>`)
 }
-function submitKeys(id,undo){
- let keys=Array.from(document.querySelectorAll('dialog input:checked'),el=>el.value)
- if(!keys.length)return
- let reason=undo?prompt('Motivo de la corrección'):''
- if(undo&&!reason)return
- run(undo?'undo':'next',{id,target:'Entregada',keys,reason})
+function submitKeys(id){
+ const keys=Array.from(document.querySelectorAll('dialog input:checked'),el=>el.value)
+ if(keys.length&&confirm('¿Confirmas la entrega de '+keys.join(', ')+'? Esta acción es definitiva.'))run('next',{id,target:'Entregada',keys})
 }
 function charts(){
  let series=Object.entries(data.months).sort(),max=Math.max(1,...Object.values(data.months)),sum=0

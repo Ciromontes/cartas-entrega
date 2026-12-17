@@ -43,12 +43,20 @@ with tempfile.TemporaryDirectory() as tmp:
  assert len(other.post('/api',json=dict(op='read')).json['blocks'])==2
  other.post('/api',json=dict(op='login',pin='test-v'))
  assert other.post('/api',json=dict(op='next',id=b['id'],target='Impresa')).status_code==400
- for t in a.steps[2:4]:assert post('next',id=b['id'],target=t).status_code==200
+ manager=a.app.test_client()
+ token_manager=post('invite',name='Gestora',profile='Gestor').json['invite']
+ manager.post('/api',json=dict(op='accept',invite=token_manager))
+ assert manager.post('/api',json=dict(op='invite',name='Otro',profile='Gestor')).status_code==400
+ invite=manager.post('/api',json=dict(op='invite',name='Ana',profile='Repartidor')).json['invite']
+ uid=next(iter(post('read').json['drivers']))
+ for item in pair[:2]:
+  assert post('next',id=item['id'],target='Impresa').status_code==200
+  assert post('next',id=item['id'],target='En camino',uid=uid).status_code==200
  assert post('pause',id=b['id'],status='En camino',reason='Control').status_code==200
  assert post('next',id=b['id'],target='Entregada').status_code==400
  assert post('resume',id=b['id'],status='En camino',reason='Listo').status_code==200
  assert post('back',id=b['id'],status='En camino',reason='Error').status_code==200
- assert post('next',id=b['id'],target='En camino',driverName='Ana').status_code==200
+ assert post('next',id=b['id'],target='En camino',uid=uid).status_code==200
  token=post('link',id=b['id']).json['token']
  post('exit')
  assert len(post('read',token=token).json['blocks'])==1
@@ -64,21 +72,17 @@ with tempfile.TemporaryDirectory() as tmp:
  file=base64.b64encode(post('excel').data).decode()
  assert post('preview',file=file).json['done']==220
  assert post('preview',file='invalido').status_code==400
- assert post('undo',id=b['id'],keys=b['keys'],reason='Ensayo').json['rate']==0
- invite=post('invite',name='Ana',profile='Repartidor').json['invite']
+ assert post('undo',id=b['id'],keys=b['keys'],reason='Ensayo').status_code==400
  driver=a.app.test_client()
- assert driver.post('/api',json=dict(op='accept',invite=invite)).json['blocks']==[]
- assert other.post('/api',json=dict(op='accept',invite=invite)).status_code==200
- uid=next(iter(post('read').json['users']))
- assert post('driver',id=b['id'],uid=uid).status_code==200
- assert len(driver.post('/api',json=dict(op='read')).json['blocks'])==1
+ assert len(driver.post('/api',json=dict(op='accept',invite=invite)).json['blocks'])==2
+ b=pair[1]
  assert driver.post('/api',json=dict(op='next',id=b['id'],target='Entregada',keys=b['keys'][:4])).status_code==200
- assert post('read').json['rate']==4
+ assert post('read').json['rate']==9
  assert post('disable',uid=uid).status_code==200
  assert driver.post('/api',json=dict(op='read')).status_code==401
  rev=post('read').json['revision']
  assert post('restore',file=file,revision=rev).json['rate']==5
- assert post('rollback').json['rate']==4
+ assert post('rollback').json['rate']==9
  assert client.get('/').status_code==200
  assert post('generate',person='Liliana',packs=1,size=5).status_code==200
  letter=post('read').json['blocks'][0]
@@ -90,6 +94,9 @@ with tempfile.TemporaryDirectory() as tmp:
   assert personal['blocks'] and all(x['person']==person for x in personal['blocks'])
   if person=='Milena':
    assert account.post('/api',json=dict(op='next',id=letter['id'],target='Impresa')).status_code==400
+ assert account.post('/api',json=dict(op='next',id=letter['id'],target='Impresa')).status_code==200
+ assert account.post('/api',json=dict(op='back',id=letter['id'],status='Impresa',reason='Error')).status_code==200
+ assert account.post('/api',json=dict(op='back',id=letter['id'],status='En impresión',reason='Error')).status_code==400
  for role in ('Seguimiento','Consulta'):
   invite=post('invite',name=role,profile=role).json['invite']
   assert other.post('/api',json=dict(op='accept',invite=invite)).json['rows']

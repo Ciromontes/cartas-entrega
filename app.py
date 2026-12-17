@@ -273,7 +273,8 @@ def api():
     s['log'].append([now(),actor,0,f"Paquete {pack} · solicitud {ticket['id']} de {ticket['person']}"])
   users=s['users']
   if op in ('invite','disable'):
-   check(role=='Admin','Solo superadministrador')
+   new_driver=role=='Gestor' and op=='invite' and not d.get('uid') and d.get('profile')=='Repartidor'
+   check(role=='Admin' or new_driver,'Sin permiso para gestionar este perfil')
    expiry=(datetime.fromisoformat(now())+timedelta(days=14)).isoformat()
    return dict(invite=ops.manage(s,d,now,expiry))
   if op in ('preview','restore'):
@@ -303,15 +304,15 @@ def api():
    b=next((x for x in blocks if x['id']==d['id']),None)
    check(b and (not b.get('pause') or op=='resume'),'Bloque pausado o no disponible')
   if op in ('pause','resume','back'):
-   check(manager,'Solo gestión')
+   undo_print=printer and op=='back' and b['status']=='Impresa'
+   check(manager or undo_print,'Solo puedes deshacer tu impresión antes del reparto')
    ops.control(s,b,d,actor,now(),steps)
   elif op=='driver':
    check((admin or role in ('Milena','Liliana')) and b['status']=='En camino','Sin permiso')
+   check(d.get('uid'),'Selecciona un repartidor registrado')
    ops.assign_driver(s,b,d,actor,now())
   elif op=='undo':
-   check(admin,'Sin permiso')
-   ops.deliver(s,b,d,actor,now)
-   b['serial']=b.get('serial',0)+1
+   abort(400,'Las entregas confirmadas son definitivas')
   elif op=='phones':
    check(role=='Admin','Sin permiso')
    phones={p:re.sub(r'[ +()-]','',d[p]) for p in ['Milena','Liliana']}
@@ -331,7 +332,8 @@ def api():
    check(b and (admin or (role in ('Mensajero','Repartidor') and d['target']=='Entregada') or (role in ['Milena','Liliana'] and d['target']!='Entregada')),'Sin permiso')
    if d['target']=='Entregada':ops.deliver(s,b,d,actor,now)
    else:
-    if d['target']=='En camino' and (d.get('uid') or d.get('driverName') or not admin):
+    if d['target']=='En camino':
+     check(d.get('uid'),'Selecciona un repartidor registrado')
      ops.assign_driver(s,b,d,actor,now())
     advance(s,b,d['target'],actor)
   elif op=='generate':
