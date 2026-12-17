@@ -191,7 +191,7 @@ def api():
  if op=='login':
   pins={'Admin':os.getenv('ADMIN_PIN'),'Consulta':os.getenv('VIEW_PIN'),'Seguimiento':os.getenv('CONTROL_PIN'),'Milena':os.getenv('MILENA_PIN'),'Liliana':os.getenv('LILIANA_PIN')}
   if not cloud and not pins['Admin']:pins['Admin']='local'
-  role=next((k for k,v in pins.items() if v and secrets.compare_digest(v.encode(),str(d['pin']).encode())),None)
+  role=next((k for k,v in pins.items() if v and secrets.compare_digest(v.strip().encode(),str(d['pin']).encode())),None)
   check(role,'Acceso incorrecto')
   session.clear()
   session.permanent=True
