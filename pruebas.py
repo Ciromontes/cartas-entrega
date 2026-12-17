@@ -44,6 +44,11 @@ with tempfile.TemporaryDirectory() as tmp:
  other.post('/api',json=dict(op='login',pin='test-v'))
  assert other.post('/api',json=dict(op='next',id=b['id'],target='Impresa')).status_code==400
  for t in a.steps[2:4]:assert post('next',id=b['id'],target=t).status_code==200
+ assert post('pause',id=b['id'],status='En camino',reason='Control').status_code==200
+ assert post('next',id=b['id'],target='Entregada').status_code==400
+ assert post('resume',id=b['id'],status='En camino',reason='Listo').status_code==200
+ assert post('back',id=b['id'],status='En camino',reason='Error').status_code==200
+ assert post('next',id=b['id'],target='En camino',driverName='Ana').status_code==200
  token=post('link',id=b['id']).json['token']
  post('exit')
  assert len(post('read',token=token).json['blocks'])==1
@@ -63,7 +68,7 @@ with tempfile.TemporaryDirectory() as tmp:
  invite=post('invite',name='Ana',profile='Repartidor').json['invite']
  driver=a.app.test_client()
  assert driver.post('/api',json=dict(op='accept',invite=invite)).json['blocks']==[]
- assert other.post('/api',json=dict(op='accept',invite=invite)).status_code==400
+ assert other.post('/api',json=dict(op='accept',invite=invite)).status_code==200
  uid=next(iter(post('read').json['users']))
  assert post('driver',id=b['id'],uid=uid).status_code==200
  assert len(driver.post('/api',json=dict(op='read')).json['blocks'])==1
@@ -75,6 +80,16 @@ with tempfile.TemporaryDirectory() as tmp:
  assert post('restore',file=file,revision=rev).json['rate']==5
  assert post('rollback').json['rate']==4
  assert client.get('/').status_code==200
+ assert post('generate',person='Liliana',packs=1,size=5).status_code==200
+ letter=post('read').json['blocks'][0]
+ assert post('send',pack=2,stamp=letter['dates']['Asignada']).status_code==200
+ for person in ('Milena','Liliana'):
+  invite=post('invite',name=person,profile=person).json['invite']
+  account=a.app.test_client()
+  personal=account.post('/api',json=dict(op='accept',invite=invite)).json
+  assert personal['blocks'] and all(x['person']==person for x in personal['blocks'])
+  if person=='Milena':
+   assert account.post('/api',json=dict(op='next',id=letter['id'],target='Impresa')).status_code==400
  print('OK · alta, revocación, entrega parcial, corrección y recuperación')
 
 

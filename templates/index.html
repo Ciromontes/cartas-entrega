@@ -2,7 +2,7 @@
 <style>
 *{box-sizing:border-box}body{background:#f4f5ee;color:#153b35;font:16px/1.5 system-ui;margin:0}main{max-width:1060px;margin:auto;padding:24px}header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{margin-bottom:24px}strong{font: bold 30px Georgia}h1{font:38px Georgia;margin:25px 0 12px}button,input,select,textarea{border:1px solid #cad6ce;background:white;border-radius:10px;color:inherit;padding:12px;font:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover,.on{background:#145e50;color:white}nav{justify-content:start}nav button{border:0}article,section{background:white;border:1px solid #e1e6df;border-radius:18px;padding:20px;margin:12px 0}section{background:#103f37;color:white}section button{color:#103f37;background:#cef68d}b{display:block;font-size:24px}small{opacity:.8}progress{width:100%;accent-color:#279477;height:13px}section progress{accent-color:#cef68d}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px}.grid article{margin:0}p{margin:10px 0}#paper{display:none}textarea{width:100%}dialog{border:0;border-radius:16px;width:min(92%,680px);color:inherit}dialog::backdrop{background:#103f3799}.tag{display:inline-block;background:#eef3ed;padding:8px;border-radius:8px;margin:3px;font-size:14px}.Entregada{background:#c2f0ce}.Reserva,.Asignada{background:#ffe4a6}.Impresa,.En{background:#c8defa}#note{color:#af3919}
 @media print{main,dialog{display:none!important}#paper{display:block}body{background:white}article{break-inside:avoid}}
-</style><main><header><strong>✉ Cartas</strong><div id="who"></div></header><nav></nav><p id="alerts" role="status"></p><p id="note"></p><div id="view"></div></main><div id="paper"></div><dialog id="modal"></dialog>
+.stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.stages button{color:#183931;text-align:left;border:0;padding:15px}.stages span{float:right;font-size:24px}.stages b{font:600 31px system-ui;margin-bottom:10px}.stages button:hover{outline:3px solid white}dialog{max-height:85vh}article button{margin:3px 0}body{overflow-wrap:anywhere}</style><main><header><strong>✉ Cartas</strong><div id="who"></div></header><nav></nav><p id="alerts" role="status"></p><p id="note"></p><div id="view"></div></main><div id="paper"></div><dialog id="modal"></dialog>
 <script>
 const $=id=>document.getElementById(id),esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),token=location.hash.startsWith('#alta=')?'':location.hash.slice(1),steps=['Asignada','En impresión','Impresa','En camino','Entregada']
 let sizeChoice='5',data,page='',filter='Activos',busy=false
@@ -21,7 +21,7 @@ async function run(op='read',d={}){
  $('note').textContent=''
  if(op==='exit'){location.replace('/');return}
  if(op==='excel'){let a=document.createElement('a');a.href=URL.createObjectURL(x);a.download='copiade seguridad cartas '+new Date(Date.now()-18000000).toISOString().slice(0,10)+'.xlsx';a.click();return}
- if(op==='link'){let url=location.href.split('#')[0]+'#'+x.token;prompt('Copia el enlace privado para el mensajero · 7 días',url);return}
+ if(op==='link'){let url=location.href.split('#')[0]+'#'+x.token;prompt('Copia el enlace privado para el mensajero · 14 días',url);return}
  if(op==='inventory'){show('<h2>'+esc(d.name)+'</h2>Torre – apartamento · estado<p>'+Object.entries(x).map(([k,v])=>'<span class="tag '+v[0]+'">'+esc(k)+' · '+v[0]+' '+esc(v[3])+'</span>').join('')+'</p>');return}
  if(data&&op==='read'){
   let old=new Map(data.blocks.map(b=>[b.id,b]))
@@ -46,6 +46,8 @@ function draw(){
  if(admin&&page!=='Historial')html+='<button onclick="contacts()">Configurar WhatsApp</button>'+outgoing()
  if(role==='Gestor'&&page!=='Historial')html+=outgoing()
  if(admin)html+='<button onclick="team()">Personas</button> <button onclick="restoreDialog()">Restaurar</button> <button onclick="audit()">Movimientos</button>'
+ if(rows&&!admin)html+='<button onclick="audit()">Movimientos</button>'
+ if(page==='Panel')html+=dashboard()
  html+=notices()
  if(page==='Panel'){
  let sum=k=>rows.reduce((s,r)=>s+r[k],0),total=sum('total'),done=sum('first'),left=total-done
@@ -54,13 +56,13 @@ function draw(){
  }else{
  let history=page==='Historial'
  html+='<h1>'+(courier?'Tu entrega':page)+'</h1>'
- if(history)html+='<p>Paquetes con envío confirmado a impresión.</p>';if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):b.status===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
- let list=blocks.filter(b=>history?(b.pack>0&&b.status!=='Asignada'):role==='Mensajero'||(filter==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):b.status===filter))
+ if(history)html+='<p>Paquetes con envío confirmado a impresión.</p>';if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps,'En pausa'].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):(b.pause?'En pausa':b.status)===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
+ let list=blocks.filter(b=>history?(b.pack>0&&b.status!=='Asignada'):role==='Mensajero'||(filter==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):filter==='Entregada'?b.status==='Entregada'||Object.keys(b.received||{}).length:(b.pause?'En pausa':b.status)===filter))
  html+='<div class=grid>'+(list.map(b=>{
- let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=role!=='Consulta'&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
- return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>k+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
+ let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&role!=='Consulta'&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
+ return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>(k==='Asignada'?'Generación':k==='En impresión'?'Envío a impresión':k==='En camino'?'Entrega al repartidor':k)+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
  ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Confirmar pendientes · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
- ${role!=='Consulta'&&!courier&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
+ ${role!=='Consulta'&&!courier&&!b.pause&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
  ${b.pack&&!courier?`<button onclick="printPack(${b.pack})">Imprimir paquete</button>`:''}</article>`
  }).join('')||'<p>Sin paquetes en esta vista.</p>')+'</div>'
  }
@@ -120,12 +122,54 @@ function outgoing(){
  }).join('')
 }
 function details(b){return `<small>PAQUETE ${b.pack||'HISTÓRICO'} · ${b.person} · CICLO ${b.cycle}</small><b>${esc(b.name)}</b>${esc(b.address||'Dirección pendiente')}<p>${b.keys.map(k=>(b.received?.[k]?'✓ '+b.received[k].slice(0,19).replace('T',' ')+' · ':'□ ')+'Torre '+esc(k).replace('-',' · Apto. ')).join('<br>')}</p>`}
-function move(id,target,n){if(target!=='Entregada'||confirm('¿Se entregaron las '+n+' cartas del bloque '+id+'?'))run('next',{id,target})}
+function duration(ms){
+ const mins=Math.max(0,Math.floor(ms/60000))
+ return mins>=1440?Math.floor(mins/1440)+' d '+Math.floor(mins%1440/60)+' h':mins>=60?Math.floor(mins/60)+' h '+mins%60+' min':mins+' min'
+}
+function elapsed(b){
+ return Date.parse(b.dates.Entregada||data.clock)-Date.parse(b.dates.Asignada)
+}
+function dashboard(){
+ const all=data.blocks.filter(b=>b.pack)
+ const colors=['#e7e9f3','#fff0c6','#d7ebff','#e9e2ff','#d4f3df','#ffdfd7']
+ const icons=['📝','🖨️','📄','🚚','📬','⏸️']
+ const cards=[...steps,'En pausa'].map((stage,i)=>{
+  let n=0
+  for(let b of all){
+   let done=Object.keys(b.received||{}).length
+   if(stage==='Entregada')n+=b.status==='Entregada'?b.keys.length:done
+   else if((b.pause?'En pausa':b.status)===stage)n+=b.keys.length-done
+  }
+  return `<button style="background:${colors[i]}" onclick="filter='${stage}';change('Paquetes')"><span aria-hidden="true">${icons[i]}</span><b>${n}</b>${stage==='Asignada'?'Borrador':stage}</button>`
+ }).join('')
+ const completed=all.filter(b=>b.status==='Entregada')
+ const average=completed.length?duration(completed.reduce((n,b)=>n+elapsed(b),0)/completed.length):'Por calcular'
+ let waits=steps.slice(0,4).map(stage=>{
+  let active=all.filter(b=>b.status===stage&&!b.pause)
+  let oldest=active.sort((a,b)=>a.dates[stage].localeCompare(b.dates[stage]))[0]
+  if(!oldest)return ''
+  let age=duration(Date.parse(data.clock)-Date.parse(oldest.dates[stage]))
+  return `<p class=line><strong style="font:600 16px system-ui">${stage} · ${active.length} grupos</strong>Paquete ${oldest.pack} · ${esc(oldest.name)} · ${age}</p>`
+ }).join('')
+ return `<section><div class=line><b>Distribución de cartas</b><small>Actualizado · ${data.clock.slice(11,19)} Bogotá</small></div><p>${new Set(all.map(b=>b.pack)).size} paquetes · ${all.reduce((n,b)=>n+b.keys.length,0)} cartas generadas en la app</p><div class="stages">${cards}</div></section><article><div class=line><b>Tiempo en cada etapa</b><span>Ciclo completo promedio · ${average}</span></div><small>Mayor espera actual por etapa · promedio desde la generación hasta la entrega del grupo</small>${waits||'<p>Sin esperas activas</p>'}</article>`
+}
+function handoff(id){
+ let items=Object.entries(data.drivers||{}).map(([uid,name])=>`<option value="${uid}">${esc(name)}</option>`).join('')
+ show(`<h2>Entrega al repartidor</h2><p>Selecciona su perfil para que vea el paquete en su cuenta.</p><select id="recipient"><option value="">Otro · registrar por nombre</option>${items}</select><p><input id="otherName" placeholder="Nombre si no tiene perfil"></p><button class=on onclick="run('next',{id:${id},target:'En camino',uid:$('recipient').value,driverName:$('otherName').value})">Confirmar entrega al repartidor</button>`)
+}
+function control(id,op){
+ const b=data.blocks.find(b=>b.id===id)
+ let label=op==='pause'?'Pausar':op==='resume'?'Reanudar':b.status==='En impresión'?'Devolver el paquete completo a borrador':'Volver a '+steps[steps.indexOf(b.status)-1]
+ const reason=prompt(label+' · paquete '+b.pack+' · indica el motivo')
+ if(reason?.trim())run(op,{id,status:b.status,reason})
+}
+
+function move(id,target,n){if(target==='En camino'){handoff(id);return}if(target!=='Entregada'||confirm('¿Se entregaron las '+n+' cartas del bloque '+id+'?'))run('next',{id,target})}
 function printPack(pack){$('paper').innerHTML=data.blocks.filter(b=>b.pack===pack).map(b=>'<article>'+details(b)+'Asignado el '+b.dates.Asignada.slice(0,10)+'</article>').join('');print()}
 function generate(person){if(confirm('¿Reservar hasta '+sizeChoice+' cartas para '+person+'?'))run('generate',{person,packs:data.packs,size:Number(sizeChoice)})}
 function place(i){let r=data.rows[i];show(`<h2>Conjunto residencial</h2><input id="name" placeholder="Nombre" value="${esc(r?.name||'')}" ${r?'readonly':''}><input id="address" placeholder="Dirección" value="${esc(r?.address||'')}"><p>${r?'':'Pega los apartamentos separados por espacios, así 1-101 1-102 2-101'}</p><textarea id="keys" ${r?'hidden':''}></textarea><button class=on onclick="run('place',{name:$('name').value,address:$('address').value,keys:$('keys').value})">Guardar</button>`)}
 function team(){
- show(`<h2>Personas y accesos</h2><p>El enlace funciona una sola vez durante 24 horas. Renovarlo cierra las sesiones anteriores.</p>
+ show(`<h2>Personas y accesos</h2><p>El enlace funciona durante 14 días y permite varios ingresos. Renovarlo cierra las sesiones anteriores.</p>
  <input id="uname" placeholder="Nombre"><select id="profile">${['Consulta','Gestor','Seguimiento','Milena','Liliana','Repartidor'].map(r=>'<option value="'+r+'">'+(r==='Milena'||r==='Liliana'?'Impresión · ':'')+r+'</option>').join('')}</select>
  <button class=on onclick="invite()">Crear enlace</button>
  ${Object.entries(data.users).map(([id,u])=>`<article><b>${esc(u.name)}</b>${u.role} · ${u.active?'Activo':'Inactivo'}<p><button onclick="editUser('${id}')">Editar rol / renovar</button> ${u.active?`<button onclick="disableUser('${id}')">Revocar</button>`:''}</p></article>`).join('')}`)
@@ -142,14 +186,21 @@ async function invite(){
  try{
  let x=await api('invite',{uid:$('uname').dataset.uid,name:$('uname').value,profile:$('profile').value})
  if(!x)return
- show('<h2>Invitación privada</h2>Comparte solo con la persona indicada. Abrir el enlace inicia sesión.<textarea readonly rows=4 id="inv">'+location.origin+'/#alta='+x.invite+'</textarea><button onclick="copyInvitation()">Copiar enlace</button>')
+ show('<h2>Invitación privada</h2>Comparte solo con la persona indicada. Acceso reutilizable por 14 días.<textarea readonly rows=4 id="inv">'+location.origin+'/#alta='+x.invite+'</textarea><button onclick="copyInvitation()">Copiar enlace</button>')
  await run()
  }catch(e){alert(e.message)}
 }
 async function copyInvitation(){try{await navigator.clipboard.writeText($('inv').value);alert('Enlace copiado')}catch{$('inv').select()}}
 function options(b){
- let got=b.received||{},driver=data.drivers?.[b.driver],admin=['Admin','Seguimiento','Gestor'].includes(data.role)
+ let got=b.received||{},driver=b.driverName||data.drivers?.[b.driver],admin=['Admin','Seguimiento','Gestor'].includes(data.role)
  let txt=driver?'<p>Mensajero · '+esc(driver)+'</p>':''
+ const manager=['Admin','Gestor'].includes(data.role)
+ if(b.pack&&data.clock)txt+='<p>Desde generación · '+duration(elapsed(b))+'</p>'
+ if(b.pause)return txt+`<p class=tag>En pausa · ${esc(b.pause.reason)} · ${b.pause.at.slice(0,16).replace('T',' ')}</p>`+(manager?`<button onclick="control(${b.id},'resume')">Reanudar</button>`:'')
+ if(manager&&steps.slice(1,4).includes(b.status)){
+  txt+=`<button onclick="control(${b.id},'pause')">Pausar</button>`
+  if(!Object.keys(got).length)txt+=`<button onclick="control(${b.id},'back')">Retroceder</button>`
+ }
  if(b.status==='En camino'&&data.drivers&&Object.keys(data.drivers).length)txt+=`<select onchange="if(this.value)run('driver',{id:${b.id},uid:this.value})"><option value="">Asignar mensajero</option>${Object.entries(data.drivers).map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>`
  if(b.status==='En camino'&&(admin||['Mensajero','Repartidor'].includes(data.role)))txt+=`<button onclick="choose(${b.id},false)">Entrega parcial</button>`
  if(admin&&Object.keys(got).length)txt+=`<button onclick="choose(${b.id},true)">Corregir entrega</button>`
@@ -185,7 +236,7 @@ function previewFile(f){
  }
  reader.readAsDataURL(f)
 }
-function audit(){show('<h2>Últimos movimientos</h2>'+[...data.audit].reverse().map(row=>'<p>'+row.map(esc).join(' · ')+'</p>').join(''))}
+function audit(){show('<h2>Últimos movimientos</h2>'+[...data.audit].reverse().map(row=>'<p>'+[row[0],row[1],data.blocks.find(b=>b.id===row[2])?.pack?'Paquete '+data.blocks.find(b=>b.id===row[2]).pack:'',row[3]].map(esc).join(' · ')+'</p>').join(''))}
 function notices(){
  let pending=data.blocks.filter(b=>!['Entregada','Reserva histórica'].includes(b.status))
  let total=pending.reduce((n,b)=>n+b.keys.length-Object.keys(b.received||{}).length,0)

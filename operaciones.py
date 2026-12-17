@@ -13,9 +13,9 @@ def identity(s,d,role,now):
  if d['op']=='accept':
   token=d.get('invite','')
   uid=next((i for i,u in users.items() if u.get('hash')==digest(token) and u['until']>now()),None)
-  require(uid,'Invitación usada, vencida o revocada')
+  require(uid,'Invitación vencida o revocada')
   u=users[uid]
-  del u['hash']
+  # La invitación permite reingreso hasta su fecha de vencimiento.
   session.clear()
   session.permanent=True
   session.update(uid=uid,version=u['version'],role=u['role'])
@@ -87,3 +87,48 @@ def recover(encoded,key):
   return URLSafeSerializer(key,salt='respaldo-v2').loads(signed)
  except Exception:abort(400,'Copia incompatible. Usa un Excel original exportado por esta instalación desde la versión 2.')
 
+
+
+def assign_driver(s,b,d,actor,stamp):
+ uid=d.get('uid')
+ if uid:
+  driver=s['users'].get(uid)
+  require(driver and driver['active'] and driver['role']=='Repartidor','Revisa el repartidor')
+  name=driver['name']
+  b['driver']=uid
+ else:
+  name=d.get('driverName','').strip()
+  require(0<len(name)<=60 and name[0].isalnum(),'Indica el nombre del repartidor')
+  b.pop('driver',None)
+ b['driverName']=name
+ b['serial']=b.get('serial',0)+1
+ s['log'].append([stamp,actor,b['id'],'Repartidor · '+name])
+
+def control(s,b,d,actor,stamp,steps):
+ reason=d.get('reason','').strip()
+ require(reason and len(reason)<=250,'Indica el motivo')
+ current=b['status']
+ require(current==d.get('status') and current in steps[1:-1],'Actualiza el estado')
+ action=d['op']
+ if action=='pause':
+  require(not b.get('pause'))
+  b['pause']={'at':stamp,'reason':reason}
+  label='Pausa'
+ elif action=='resume':
+  require(b.pop('pause',None))
+  label='Reanudado'
+ else:
+  require(not b.get('pause') and not receipts(b),'Revisa las entregas parciales antes de retroceder')
+  previous=steps[steps.index(current)-1]
+  if previous=='Asignada':
+   require(all(x['status']=='En impresión' and not x.get('pause') for x in s['blocks'] if x['pack']==b['pack']),'Primero devuelve los demás bloques a impresión')
+  targets=[x for x in s['blocks'] if x['pack']==b['pack']] if previous=='Asignada' else [b]
+  for item in targets:
+   date=item['dates'].pop(current)
+   item['status']=previous
+   item['serial']=item.get('serial',0)+1
+   item.pop('driver',None)
+   item.pop('driverName',None)
+   s['log'].append([stamp,actor,item['id'],f'{current} ({date}) → {previous} · {reason}'])
+  return
+ s['log'].append([stamp,actor,b['id'],label+' · '+reason])

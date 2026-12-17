@@ -174,7 +174,7 @@ def inventory(s,n):
   if b['name']==n and b['cycle']==c['cycle'] and b['status']!='Reserva histórica':
    for k in b['keys']:
     date=ops.receipts(b).get(k,'')
-    result[k]=['Entregada' if date else b['status'],b['person'],b['pack'],date]
+    result[k]=['Entregada' if date else ('En pausa' if b.get('pause') else b['status']),b['person'],b['pack'],date]
  return result
 
 def backup(s):
@@ -192,10 +192,10 @@ def backup(s):
    old,date=s['places'][n]['base'][k]
    sheet.append([n,*k.split('-'),*v,'X' if v[0]=='Entregada' else '',date,['','Asignada','Impresa','Entregada'][old],row['cycle']])
  h=w.create_sheet('Historial')
- h.append(['Paquete','Bloque','Responsable','Conjunto','Ciclo','Torre-Apto','Estado',*steps])
+ h.append(['Paquete','Bloque','Responsable','Conjunto','Ciclo','Torre-Apto','Estado',*steps,'Repartidor','Pausa desde','Motivo'])
  for b in s['blocks']:
   if not b['pack'] or b['status']=='Asignada':continue
-  h.append([b['pack'],b['id'],b['person'],b['name'],b['cycle'],', '.join(b['keys']),b['status'],*[b['dates'].get(t,'') for t in steps]])
+  h.append([b['pack'],b['id'],b['person'],b['name'],b['cycle'],', '.join(b['keys']),b['status'],*[b['dates'].get(t,'') for t in steps],b.get('driverName',''),b.get('pause',{}).get('at',''),b.get('pause',{}).get('reason','')])
  for ws in w:
   ws.freeze_panes='B2'
   ws.auto_filter.ref=ws.dimensions
@@ -234,7 +234,7 @@ def api():
  if op=='exit':session.clear();return {}
  token=d.get('token') or (session.get('courier') if not role else None)
  if token:
-  try:bid=sign.loads(token,max_age=7*86400)
+  try:bid=sign.loads(token,max_age=14*86400)
   except Exception:
    session.pop('courier',None)
    abort(400,'Enlace vencido o inválido. Recarga o solicita otro.')
@@ -251,7 +251,7 @@ def api():
   users=s['users']
   if op in ('invite','disable'):
    check(role=='Admin','Solo superadministrador')
-   expiry=(datetime.fromisoformat(now())+timedelta(hours=24)).isoformat()
+   expiry=(datetime.fromisoformat(now())+timedelta(days=14)).isoformat()
    return dict(invite=ops.manage(s,d,now,expiry))
   if op in ('preview','restore'):
    check(role=='Admin','Solo superadministrador')
@@ -275,15 +275,18 @@ def api():
   elif role=='Repartidor':
    blocks=[b for b in s['blocks'] if b.get('driver')==session['uid'] and b['status'] in ('En camino','Entregada')]
   else:blocks=[b for b in s['blocks'] if admin or viewer or (b['person']==role and b['status']!='Asignada')]
-  if op in ('driver','undo'):
-   b=next((b for b in blocks if b['id']==d['id']),None)
-   check(b and (admin or (op=='driver' and role in ('Milena','Liliana'))),'Sin permiso')
-   if op=='driver':
-    u=users.get(d['uid'])
-    check(u and u['active'] and u['role']=='Repartidor' and b['status']=='En camino','Revisa el mensajero')
-    b['driver']=d['uid']
-    s['log'].append([now(),actor,b['id'],'Mensajero '+u['name']])
-   else:ops.deliver(s,b,d,actor,now)
+  if op in ('pause','resume','back','driver','undo','next','link'):
+   b=next((x for x in blocks if x['id']==d['id']),None)
+   check(b and (not b.get('pause') or op=='resume'),'Bloque pausado o no disponible')
+  if op in ('pause','resume','back'):
+   check(manager,'Solo gestión')
+   ops.control(s,b,d,actor,now(),steps)
+  elif op=='driver':
+   check((admin or role in ('Milena','Liliana')) and b['status']=='En camino','Sin permiso')
+   ops.assign_driver(s,b,d,actor,now())
+  elif op=='undo':
+   check(admin,'Sin permiso')
+   ops.deliver(s,b,d,actor,now)
    b['serial']=b.get('serial',0)+1
   elif op=='phones':
    check(role=='Admin','Sin permiso')
@@ -303,7 +306,10 @@ def api():
    b=next((b for b in blocks if b['id']==d['id']),None)
    check(b and (admin or (role in ('Mensajero','Repartidor') and d['target']=='Entregada') or (role in ['Milena','Liliana'] and d['target']!='Entregada')),'Sin permiso')
    if d['target']=='Entregada':ops.deliver(s,b,d,actor,now)
-   else:advance(s,b,d['target'],actor)
+   else:
+    if d['target']=='En camino' and (d.get('uid') or d.get('driverName') or not admin):
+     ops.assign_driver(s,b,d,actor,now())
+    advance(s,b,d['target'],actor)
   elif op=='generate':
    check(manager and d['packs']==s['packs'],'Actualiza antes de generar')
    generate(s,d['person'],d.get('size',5))
@@ -333,10 +339,13 @@ def api():
    return dict(token=sign.dumps([s.get('epoch',''),d['id'],s['blocks'][d['id']-1].get('serial',0)]))
   result=summary(s) if admin or viewer else {}
   result['actor']=actor
+  if admin or viewer:
+   result['audit']=[row for row in s['log'] if isinstance(row[2],int)]
+   result['clock']=now()
   if admin or role in ('Milena','Liliana'):
    result['drivers']={i:u['name'] for i,u in users.items() if u['active'] and u['role']=='Repartidor'}
   if role=='Admin':
-   result.update(users={i:{k:u[k] for k in ('name','role','active')} for i,u in users.items()},audit=s['log'][-100:],rollback=bool(s.get('previous')),revision=ops.digest(json.dumps(s['log'])+str(s['packs'])))
+   result.update(users={i:{k:u[k] for k in ('name','role','active')} for i,u in users.items()},audit=s['log'],rollback=bool(s.get('previous')),revision=ops.digest(json.dumps(s['log'])+str(s['packs'])))
   if manager:result['phones']=s.get('phones',{})
   result.update(role=role,blocks=[dict(b,address=s['places'][b['name']]['address']) for b in reversed(blocks)])
   return jsonify(result)
