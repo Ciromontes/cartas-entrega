@@ -71,9 +71,22 @@ def state(write=False):
   if db:con.execute('SELECT pg_advisory_xact_lock(812351)')
   row=con.execute('SELECT valor FROM territorio WHERE id=1').fetchone()
   s=json.loads(row[0]) if row else initial()
+  changed=reserve_historical(s)
   yield s
-  if write or not row:con.execute('INSERT INTO territorio VALUES(1,'+param+') ON CONFLICT(id) DO UPDATE SET valor=excluded.valor',(json.dumps(s),))
+  if write or not row or changed:con.execute('INSERT INTO territorio VALUES(1,'+param+') ON CONFLICT(id) DO UPDATE SET valor=excluded.valor',(json.dumps(s),))
   con.commit()
+
+def reserve_historical(s):
+ changed=False
+ for b in s['blocks']:
+  if b['pack']!=0 or b['status']!='Impresa' or b['person']!='Histórica':continue
+  c=s['places'][b['name']]
+  if c['cycle']!=1 or any(c['base'][k][0]!=2 or k in c['done'] for k in b['keys']):continue
+  c['late'].extend(k for k in b['keys'] if k not in c['late'])
+  b['status']='Reserva histórica'
+  s['log'].append([now(),'Sistema',b['id'],'Impresión histórica sin entrega confirmada. Devuelta a reserva final.'])
+  changed=True
+ return changed
 
 def generate(s,person):
  check(person in ['Milena','Liliana'],'Elige una encargada')
@@ -112,7 +125,7 @@ def generate(s,person):
 
 steps=['Asignada','En impresión','Impresa','En camino','Entregada']
 def advance(s,b,target,who):
- check(target in steps and steps.index(target)==steps.index(b['status'])+1,'El estado cambió. Actualiza la pantalla.')
+ check(b['status'] in steps and target in steps and steps.index(target)==steps.index(b['status'])+1,'El estado cambió. Actualiza la pantalla.')
  b['status']=target
  b['dates'][target]=now()
  if target=='Entregada':s['places'][b['name']]['done']+=b['keys']
@@ -138,7 +151,7 @@ def inventory(s,n):
  c=s['places'][n]
  result={k:['Entregada' if k in c['done'] else 'Reserva' if k in c['late'] else 'Disponible','','','Antes de diciembre de 2026' if c['cycle']==1 and v[0]==3 else ''] for k,v in c['base'].items()}
  for b in s['blocks']:
-  if b['name']==n and b['cycle']==c['cycle']:
+  if b['name']==n and b['cycle']==c['cycle'] and b['status']!='Reserva histórica':
    for k in b['keys']:
     date=ops.receipts(b).get(k,'')
     result[k]=['Entregada' if date else b['status'],b['person'],b['pack'],date]
@@ -302,6 +315,7 @@ def api():
   result.update(role=role,blocks=[dict(b,address=s['places'][b['name']]['address']) for b in reversed(blocks)])
   return jsonify(result)
 if __name__=='__main__':app.run(port=5187)
+
 
 
 

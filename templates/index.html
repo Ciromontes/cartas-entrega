@@ -54,10 +54,10 @@ function draw(){
  }else{
  let history=page==='Historial'
  html+='<h1>'+(courier?'Tu entrega':page)+'</h1>'
- if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?b.status!=='Entregada':b.status===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
- let list=blocks.filter(b=>history||role==='Mensajero'||(filter==='Activos'?b.status!=='Entregada':b.status===filter))
+ if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):b.status===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
+ let list=blocks.filter(b=>history||role==='Mensajero'||(filter==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):b.status===filter))
  html+='<div class=grid>'+(list.map(b=>{
- let next=steps[steps.indexOf(b.status)+1],can=role!=='Consulta'&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
+ let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=role!=='Consulta'&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
  return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>k+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
  ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Confirmar pendientes · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
  ${role!=='Consulta'&&!courier&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
@@ -187,7 +187,7 @@ function previewFile(f){
 }
 function audit(){show('<h2>Últimos movimientos</h2>'+[...data.audit].reverse().map(row=>'<p>'+row.map(esc).join(' · ')+'</p>').join(''))}
 function notices(){
- let pending=data.blocks.filter(b=>b.status!=='Entregada')
+ let pending=data.blocks.filter(b=>!['Entregada','Reserva histórica'].includes(b.status))
  let total=pending.reduce((n,b)=>n+b.keys.length-Object.keys(b.received||{}).length,0)
  if(!total)return ''
  return `<article class=line aria-live="polite"><span>${pending.length} bloques pendientes · ${total} cartas</span><button onclick="filter='Activos';change('Paquetes')">Ver pendientes</button></article>`
