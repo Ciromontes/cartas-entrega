@@ -47,6 +47,7 @@ function draw(){
  let html=manager&&page!=='Historial'?`<section class=line><div><b>Asignar un paquete</b><select id="size" onchange="sizeChoice=this.value"><option value="5">5 cartas · un conjunto</option><option value="10" ${sizeChoice==="10"?"selected":""}>10 cartas · dos conjuntos</option></select></div><div>${['Milena','Liliana'].map(p=>`<button onclick="generate('${p}')">+ ${p}</button>`).join(' ')}</div></section>`:''
  if(page!=='Historial')html=requestPanel(manager)+html
  if(rows&&!admin)document.querySelector('nav').lastElementChild.remove()
+ if(!rows)document.querySelector('nav').innerHTML=['Paquetes','Historial'].map(p=>`<button class="${page===p?'on':''}" onclick="change('${p}')">${p}</button>`).join('')
  if(admin&&page!=='Historial')html+='<button onclick="contacts()">Configurar WhatsApp</button>'+outgoing()
  if(role==='Gestor'&&page!=='Historial')html+=outgoing()
  if(admin)html+='<button onclick="team()">Personas</button> <button onclick="restoreDialog()">Restaurar</button> <button onclick="audit()">Movimientos</button>'
@@ -68,14 +69,20 @@ function draw(){
  ${charts()}<div class=line><h1>Conjuntos</h1>${admin?'<button onclick="place()">+ Nuevo conjunto</button>':''}</div><p>Inventario único · Álamo y Teka tienen un 507 repetido en torre 10. Los posibles 505 requieren verificación.</p><div class=grid>${rows.map((r,i)=>`<article><small>CICLO ${r.cycle} · ${r.late} en reserva</small><b>${esc(r.name)}</b><small>${esc(r.address||'Dirección pendiente')}</small><progress value=${r.done} max=${r.total}></progress><p>${r.done} de ${r.total} · ${(100*r.done/r.total).toFixed(2)} % · faltan ${r.total-r.done}</p><button onclick="run('inventory',{name:data.rows[${i}].name})">Ver aptos.</button> ${admin?`<button onclick="place(${i})">Dirección</button>`:''}</article>`).join('')}</div>`
  }else{
  let history=page==='Historial'
- html+='<h1>'+(courier?'Tu entrega':page)+'</h1>'
- if(history)html+='<p>Paquetes con envío confirmado a impresión.</p>';if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps,'En pausa'].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):(b.pause?'En pausa':b.status)===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
- let list=blocks.filter(b=>history?(b.pack>0&&b.status!=='Asignada'):role==='Mensajero'||(filter==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):filter==='Entregada'?b.status==='Entregada'||Object.keys(b.received||{}).length:(b.pause?'En pausa':b.status)===filter))
+ html+='<h1>'+(courier&&!history?'Tu entrega':page)+'</h1>'
+ const active=blocks.filter(b=>b.pack&&b.status!=='Entregada')
+ const stageOf=b=>b.pause?'En pausa':b.status
+ if(history)html+='<p>Envíos a impresión y entregas finales en los apartamentos.</p>'
+ else if(role!=='Mensajero')html+='<p>'+['Activos',...steps.slice(0,-1),'En pausa'].map(t=>{
+  const total=active.filter(b=>t==='Activos'||stageOf(b)===t).reduce((n,b)=>n+b.keys.length-Object.keys(b.received||{}).length,0)
+  return `<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${total}</button>`
+ }).join('')+'</p>'
+ let list=history?blocks.filter(b=>b.pack&&b.status!=='Asignada'):active.filter(b=>filter==='Activos'||stageOf(b)===filter)
  if(role==='Seguimiento'&&!history)list.sort((a,b)=>Number(canAssign(b))-Number(canAssign(a)))
  html+='<div class=grid>'+(list.map(b=>{
  let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&!readonly&&(!b.custody||manager)&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
- return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>(k==='Asignada'?'Generación':k==='En impresión'?'Envío a impresión':k==='En camino'?'Entrega al repartidor':k)+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
- ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Entregadas · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
+ return `<article>${details(b)}${history?(b.driverName?'<p>Mensajero · '+esc(b.driverName)+'</p>':''):options(b)}<p class="tag ${b.status}">${b.status==='Entregada'?'Entregada en apartamentos':b.status==='En camino'?'En poder del mensajero':b.status}</p><p>${Object.entries(b.dates).sort((a,b)=>a[1].localeCompare(b[1])).map(([k,v])=>(k==='Asignada'?'Generación':k==='En impresión'?'Envío a impresión':k==='En camino'?'Entrega al repartidor':k==='Entregada'?'Entrega final en apartamentos':k)+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
+ ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Confirmar entrega en apartamentos · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
  ${!readonly&&!courier&&!b.pause&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
  ${b.pack&&!readonly&&!courier?`<button onclick="printPack(${b.pack})">Imprimir paquete</button>`:''}</article>`
  }).join('')||'<p>Sin paquetes en esta vista.</p>')+'</div>'
@@ -173,7 +180,7 @@ function dashboard(){
    if(stage==='Entregada')n+=b.status==='Entregada'?b.keys.length:done
    else if((b.pause?'En pausa':b.status)===stage)n+=b.keys.length-done
   }
-  return `<button style="background:${colors[i]}" onclick="filter='${stage}';change('Paquetes')"><span aria-hidden="true">${icons[i]}</span><b>${n}</b>${stage==='Asignada'?'Borrador':stage}</button>`
+  return `<button style="background:${colors[i]}" onclick="filter='Activos';if('${stage}'==='Entregada')change('Historial');else{filter='${stage}';change('Paquetes')}"><span aria-hidden="true">${icons[i]}</span><b>${n}</b>${stage==='Asignada'?'Borrador':stage==='Entregada'?'En apartamentos':stage}</button>`
  }).join('')
  const completed=all.filter(b=>b.status==='Entregada')
  const average=completed.length?duration(completed.reduce((n,b)=>n+elapsed(b),0)/completed.length):'Por calcular'
@@ -228,7 +235,14 @@ function control(id,op){
 function undoPrint(id){
  if(confirm('¿Devolver este grupo a En impresión?'))run('back',{id,status:'Impresa',reason:'Impresión marcada por error'})
 }
-function move(id,target,n){if(target==='En camino'){handoff(id);return}if(target!=='Entregada'||confirm('¿Confirmas la entrega de '+n+' cartas del paquete '+data.blocks.find(b=>b.id===id).pack+'? Esta acción es definitiva.'))run('next',{id,target})}
+function move(id,target,n){
+ if(target==='En camino'){handoff(id);return}
+ if(target!=='Entregada'){run('next',{id,target});return}
+ const b=data.blocks.find(item=>item.id===id)
+ show(`<h2>¿Ya entregaste las ${n} cartas en los apartamentos?</h2><b>${esc(b.name)} · Paquete ${b.pack}</b><p>Esta confirmación cierra la entrega y marca las direcciones en el Excel. Si no pudiste repartir, cierra esta ventana y elige Devolver a Seguimiento.</p>
+ <button onclick="$('modal').close()">Cancelar</button> <button class=on onclick="run('next',{id:${id},target:'Entregada'})">Sí, entregué las ${n} en los apartamentos</button>`)
+}
+
 function printPack(pack){$('paper').innerHTML=data.blocks.filter(b=>b.pack===pack).map(b=>'<article>'+details(b)+'Asignado el '+b.dates.Asignada.slice(0,10)+'</article>').join('');print()}
 function generate(person){if(confirm('¿Reservar hasta '+sizeChoice+' cartas para '+person+'?'))run('generate',{person,packs:data.packs,size:Number(sizeChoice)})}
 function place(i){let r=data.rows[i];show(`<h2>Conjunto residencial</h2><input id="name" placeholder="Nombre" value="${esc(r?.name||'')}" ${r?'readonly':''}><input id="address" placeholder="Dirección" value="${esc(r?.address||'')}"><p>${r?'':'Pega los apartamentos separados por espacios, así 1-101 1-102 2-101'}</p><textarea id="keys" ${r?'hidden':''}></textarea><button class=on onclick="run('place',{name:$('name').value,address:$('address').value,keys:$('keys').value})">Guardar</button>`)}
