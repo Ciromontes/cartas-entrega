@@ -274,13 +274,38 @@ def api():
     b['requestId']=ticket['id']
     s['log'].append([now(),actor,0,f"Paquete {pack} · solicitud {ticket['id']} de {ticket['person']}"])
   users=s['users']
-  if op in ('invite','disable'):
-   if d.get('profile')=='Consulta':
-    check(users.get(d.get('uid'),{}).get('role')=='Consulta','Usa Seguimiento para nuevas altas')
-   new_driver=role=='Gestor' and op=='invite' and not d.get('uid') and d.get('profile')=='Repartidor'
-   check(role=='Admin' or new_driver,'Sin permiso para gestionar este perfil')
-   expiry=(datetime.fromisoformat(now())+timedelta(days=14)).isoformat()
-   return dict(invite=ops.manage(s,d,now,expiry))
+  if op in ('invite','disable','showLink','shared','restrict'):
+   uid=d.get('uid')
+   user=users.get(uid,{})
+   check(manager and (role=='Admin' or (user.get('role')!='Gestor' and d.get('profile')!='Gestor')),'Acceso reservado al superadministrador')
+   check(user or (not uid and op=='invite'),'Perfil desconocido')
+   if op=='restrict':
+    blocked=d.get('blocked')
+    check(user['role']=='Repartidor' and isinstance(blocked,list) and all(n in s['places'] for n in blocked),'Revisa los conjuntos')
+    check(user.get('blocked',[])==d.get('previous',[]),'Las restricciones cambiaron. Actualiza la pantalla.')
+    user['blocked']=sorted(set(blocked))
+    for b in s['blocks']:
+     if b.get('planned')==uid and b['name'] in blocked:
+      b.pop('planned')
+      s['log'].append([now(),actor,b['id'],'Previsión retirada por restricción · '+user['name']])
+    s['log'].append([now(),actor,uid,'Restricciones de '+user['name']+' · '+(', '.join(user['blocked']) or 'Sin restricciones')])
+    return dict(ok=True)
+   if op in ('invite','disable'):
+    if d.get('profile')=='Consulta':
+     check(user.get('role')=='Consulta','Usa Seguimiento para nuevas altas')
+    if role=='Gestor' and uid:
+     check(d.get('profile',user['role'])==user['role'],'Solo el superadministrador cambia roles')
+    expiry=(datetime.fromisoformat(now())+timedelta(days=14)).isoformat()
+    return ops.manage(s,d,now,expiry,key,actor)
+   check(user['active'] and user['until']>now() and user.get('created'),'Renueva el enlace para continuar')
+   token=ops.personal_link(key,uid,user)
+   check(ops.digest(token)==user.get('hash'),'Enlace reemplazado')
+   if op=='shared':
+    check(token==d.get('invite'),'El enlace cambió. Vuelve a abrirlo.')
+    user['shared']=now()
+    s['log'].append([user['shared'],actor,uid,'Enlace compartido · '+user['name']+' · creado '+user['created']])
+    return dict(ok=True)
+   return dict(uid=uid,invite=token,until=user['until'])
   if op in ('preview','restore'):
    check(role=='Admin','Solo superadministrador')
    saved=ops.recover(d['file'],key)
@@ -313,6 +338,7 @@ def api():
    uid=d.get('uid')
    driver=users.get(uid)
    check(driver and driver['active'] and driver['role']=='Repartidor','Selecciona un mensajero activo')
+   ops.available(driver,b['name'])
    b['planned']=uid
    s['log'].append([now(),actor,b['id'],'Mensajero previsto · '+driver['name']])
   elif op in ('return','transfer'):
@@ -420,8 +446,16 @@ def api():
   if tracking:result['myId']=session.get('uid')
   if admin or tracking or printer:
    result['drivers']={i:u['name'] for i,u in users.items() if u['active'] and u['role']=='Repartidor'}
+   result['blocked']={i:users[i].get('blocked',[]) for i in result['drivers']}
+  if manager:
+   result['users']={}
+   for i,u in users.items():
+    if role=='Gestor' and u['role']=='Gestor':continue
+    info={k:u.get(k) for k in ('name','role','active','created','until','shared','blocked')}
+    info['events']=[row for row in s['log'] if row[2]==i]
+    result['users'][i]=info
   if role=='Admin':
-   result.update(users={i:{k:u[k] for k in ('name','role','active')} for i,u in users.items()},audit=s['log'],rollback=bool(s.get('previous')),revision=ops.digest(json.dumps(s['log'])+str(s['packs'])))
+   result.update(audit=s['log'],rollback=bool(s.get('previous')),revision=ops.digest(json.dumps(s['log'])+str(s['packs'])))
   if manager or printer:
    result['requestVersion']=len(s.get('requests',[]))
    result['requests']=[]

@@ -50,7 +50,7 @@ function draw(){
  if(admin&&page!=='Historial')html+='<button onclick="contacts()">Configurar WhatsApp</button>'+outgoing()
  if(role==='Gestor'&&page!=='Historial')html+=outgoing()
  if(admin)html+='<button onclick="team()">Personas</button> <button onclick="restoreDialog()">Restaurar</button> <button onclick="audit()">Movimientos</button>'
- if(role==='Gestor')html+='<button onclick="createDriver()">Crear repartidor</button>'
+ if(role==='Gestor')html+='<button onclick="team()">Personas y enlaces</button>'
  if(rows&&!admin)html+='<button onclick="audit()">Movimientos</button>'
  if(role==='Seguimiento'&&page!=='Historial'){
   const ready=blocks.filter(canAssign)
@@ -203,12 +203,18 @@ function canPlan(b){
 function canAssign(b){
  return !b.pause&&!b.driver&&b.status==='Impresa'&&(!b.custody||data.myId===b.custody.uid)
 }
+function eligible(b){
+ return Object.entries(data.drivers||{}).filter(([id])=>!data.blocked?.[id]?.includes(b.name))
+}
+function exclusions(b){
+ return Object.entries(data.drivers||{}).filter(([id])=>data.blocked?.[id]?.includes(b.name)).map(([,name])=>'<p class=tag>'+esc(name)+' · Este mensajero no puede entregar en '+esc(b.name)+'.</p>').join('')
+}
 function handoff(id){
  const b=data.blocks.find(item=>item.id===id)
  const plan=canPlan(b)
- const items=Object.entries(data.drivers||{}).map(([uid,name])=>`<option value="${uid}" ${uid===b.planned?'selected':''}>${esc(name)}</option>`).join('')
- if(!items){show('Solicita al administrador que registre al repartidor.');return}
- show(`<h2>Asignar mensajero</h2><p>Paquete ${b.pack} · ${esc(b.name)}</p><select id="recipient"><option value="">Selecciona un mensajero</option>${items}</select><p>${plan?'El paquete seguirá en impresión. El mensajero lo recibirá en su pantalla cuando se confirme la entrega física.':'Confirma cuando le hayas entregado los sobres. El paquete pasará a En camino.'}</p><button class=on onclick="submitHandoff(${id},${plan})">${plan?'Guardar mensajero previsto':'Confirmar entrega al mensajero'}</button>`)
+ const items=eligible(b).map(([uid,name])=>`<option value="${uid}" ${uid===b.planned?'selected':''}>${esc(name)}</option>`).join('')
+ if(!items){show('Sin mensajeros disponibles para este conjunto.'+exclusions(b));return}
+ show(`<h2>Asignar mensajero</h2><p>Paquete ${b.pack} · ${esc(b.name)}</p>${exclusions(b)}<select id="recipient"><option value="">Selecciona un mensajero</option>${items}</select><p>${plan?'El paquete seguirá en impresión. El mensajero lo recibirá en su pantalla cuando se confirme la entrega física.':'Confirma cuando le hayas entregado los sobres. El paquete pasará a En camino.'}</p><button class=on onclick="submitHandoff(${id},${plan})">${plan?'Guardar mensajero previsto':'Confirmar entrega al mensajero'}</button>`)
 }
 function submitHandoff(id,plan){
  const uid=$('recipient').value
@@ -231,18 +237,58 @@ function move(id,target,n){if(target==='En camino'){handoff(id);return}if(target
 function printPack(pack){$('paper').innerHTML=data.blocks.filter(b=>b.pack===pack).map(b=>'<article>'+details(b)+'Asignado el '+b.dates.Asignada.slice(0,10)+'</article>').join('');print()}
 function generate(person){if(confirm('¿Reservar hasta '+sizeChoice+' cartas para '+person+'?'))run('generate',{person,packs:data.packs,size:Number(sizeChoice)})}
 function place(i){let r=data.rows[i];show(`<h2>Conjunto residencial</h2><input id="name" placeholder="Nombre" value="${esc(r?.name||'')}" ${r?'readonly':''}><input id="address" placeholder="Dirección" value="${esc(r?.address||'')}"><p>${r?'':'Pega los apartamentos separados por espacios, así 1-101 1-102 2-101'}</p><textarea id="keys" ${r?'hidden':''}></textarea><button class=on onclick="run('place',{name:$('name').value,address:$('address').value,keys:$('keys').value})">Guardar</button>`)}
-function createDriver(){
- show(`<h2>Crear repartidor</h2><input id="uname" placeholder="Nombre del repartidor"><input type=hidden id="profile" value="Repartidor"><button class=on onclick="invite()">Crear enlace personal</button>`)
-}
+function dateLabel(v){return v?v.slice(0,16).replace('T',' '):'Sin registro'}
 function team(){
- show(`<h2>Personas y accesos</h2><p>El enlace funciona durante 14 días y permite varios ingresos. Renovarlo cierra las sesiones anteriores.</p>
- <input id="uname" placeholder="Nombre"><select id="profile">${['Gestor','Seguimiento','Milena','Liliana','Repartidor'].map(r=>'<option value="'+r+'">'+(r==='Milena'||r==='Liliana'?'Impresión · ':'')+r+'</option>').join('')}</select>
+ const profiles=['Seguimiento','Milena','Liliana','Repartidor']
+ if(data.role==='Admin')profiles.unshift('Gestor')
+ const people=Object.entries(data.users).sort((a,b)=>a[1].until.localeCompare(b[1].until))
+ show(`<h2>Personas y enlaces</h2><p>Vigencia de 14 días · hora de Bogotá</p>
+ <input id="uname" placeholder="Nombre"><select id="profile">${profiles.map(r=>'<option>'+r+'</option>').join('')}</select>
  <button class=on onclick="invite()">Crear enlace</button>
- ${Object.entries(data.users).map(([id,u])=>`<article><b>${esc(u.name)}</b>${u.role} · ${u.active?'Activo':'Inactivo'}<p><button onclick="editUser('${id}')">Editar rol / renovar</button> ${u.active?`<button onclick="disableUser('${id}')">Revocar</button>`:''}</p></article>`).join('')}`)
+ ${people.map(([id,u])=>{
+  const valid=u.active&&u.until>data.clock
+  const status=!u.active?'Revocado':!valid?'Vencido':Date.parse(u.until)-Date.parse(data.clock)<172800000?'Vence pronto':'Vigente'
+  return `<article><small>${u.role} · ${status}</small><b>${esc(u.name)}</b>
+  <p>Creado · ${dateLabel(u.created||u.events.findLast(e=>e[3].startsWith('Invitación'))?.[0])}<br>Vence · ${dateLabel(u.until)}<br>Último envío confirmado · ${dateLabel(u.shared)}</p>
+  ${valid&&u.created?`<button class=on onclick="openLink('${id}')">Ver enlace</button>`:valid?'<small>Enlace anterior. Renueva para volver a copiarlo.</small>':''}
+  <button onclick="renew('${id}')">Renovar 14 días</button>
+  ${data.role==='Admin'?`<button onclick="editUser('${id}')">Editar y renovar</button>`:''}
+  ${u.active?`<button onclick="disableUser('${id}')">Revocar</button>`:''}
+  ${u.role==='Repartidor'?`<p><button onclick="restrictions('${id}')">Conjuntos bloqueados · ${u.blocked?.length||0}</button> ${esc((u.blocked||[]).join(', '))}</p>`:''}
+  <details><summary>Historial de la persona</summary>${[...u.events].reverse().map(e=>'<p>'+dateLabel(e[0])+' · '+esc(e[1])+' · '+esc(e[3])+'</p>').join('')}</details></article>`
+ }).join('')}`)
+}
+function restrictions(id){
+ const user=data.users[id]
+ show(`<h2>${esc(user.name)}</h2>Marca los conjuntos donde no puede entregar. Se retirarán las previsiones incompatibles. Las entregas en camino se conservan.
+ ${data.rows.map(r=>`<p><label><input type=checkbox value="${esc(r.name)}" ${user.blocked?.includes(r.name)?'checked':''}> ${esc(r.name)}</label></p>`).join('')}
+ <button class=on onclick="saveRestrictions('${id}')">Guardar restricciones</button>`)
+}
+async function saveRestrictions(uid){
+ const blocked=Array.from(document.querySelectorAll('dialog input:checked'),e=>e.value)
+ try{await api('restrict',{uid,blocked,previous:data.users[uid].blocked||[]});await run();team()}catch(e){alert(e.message)}
+}
+async function renew(uid){
+ if(!confirm('¿Renovar el enlace de '+data.users[uid].name+' y cerrar sus sesiones anteriores?'))return
+ try{const x=await api('invite',{uid});await run();displayLink(x)}catch(e){alert(e.message)}
+}
+async function openLink(uid){
+ try{displayLink(await api('showLink',{uid}))}catch(e){alert(e.message)}
+}
+function displayLink(x){
+ const url=location.origin+'/#alta='+x.invite
+ show(`<h2>${esc(data.users[x.uid]?.name||'Enlace personal')}</h2>Vence · ${dateLabel(x.until)}<textarea readonly rows=5 id="inv">${esc(url)}</textarea>
+ <button onclick="copyInvitation()">Copiar enlace</button> <button id="wa">WhatsApp</button>
+ <p>Después de enviarlo, registra la fecha.</p><button id="shared" class=on>Confirmar que lo compartí</button>`)
+ $('wa').onclick=()=>window.open('https://wa.me/?text='+encodeURIComponent(url),'_blank','noopener,noreferrer')
+ $('shared').onclick=async()=>{
+  $('shared').disabled=true
+  try{await api('shared',{uid:x.uid,invite:x.invite});await run();team()}catch(e){alert(e.message);$('shared').disabled=false}
+ }
 }
 function editUser(id){
  let u=data.users[id];if(u.role==='Consulta'&&!$('profile').querySelector('[value=Consulta]'))$('profile').add(new Option('Consulta · anterior','Consulta'));$('uname').value=u.name;$('profile').value=u.role
- $('uname').dataset.uid=id;$('uname').focus()
+ $('uname').dataset.uid=id;$('uname').focus();$('modal').scrollTop=0
 }
 async function disableUser(uid){
  if(!confirm('¿Cerrar su acceso?'))return
@@ -252,8 +298,8 @@ async function invite(){
  try{
  let x=await api('invite',{uid:$('uname').dataset.uid,name:$('uname').value,profile:$('profile').value})
  if(!x)return
- show('<h2>Invitación privada</h2>Comparte solo con la persona indicada. Acceso reutilizable por 14 días.<textarea readonly rows=4 id="inv">'+location.origin+'/#alta='+x.invite+'</textarea><button onclick="copyInvitation()">Copiar enlace</button>')
  await run()
+ displayLink(x)
  }catch(e){alert(e.message)}
 }
 async function copyInvitation(){try{await navigator.clipboard.writeText($('inv').value);alert('Enlace copiado')}catch{$('inv').select()}}
@@ -273,7 +319,7 @@ function options(b){
   txt+=`<button onclick="control(${b.id},'pause')">Pausar</button>`
   if(!b.custody&&!Object.keys(got).length)txt+=`<button onclick="control(${b.id},'back')">Retroceder</button>`
  }
- if(data.role!=='Seguimiento'&&b.status==='En camino'&&data.drivers&&Object.keys(data.drivers).length)txt+=`<select onchange="if(this.value)run('driver',{id:${b.id},uid:this.value})"><option value="">Asignar mensajero</option>${Object.entries(data.drivers).map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>`
+ if(data.role!=='Seguimiento'&&b.status==='En camino'&&data.drivers&&Object.keys(data.drivers).length)txt+=exclusions(b)+`<select onchange="if(this.value)run('driver',{id:${b.id},uid:this.value})"><option value="">Asignar mensajero</option>${eligible(b).map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>`
  if(b.status==='En camino'&&(admin||['Mensajero','Repartidor'].includes(data.role)))txt+=`<button onclick="choose(${b.id})">Entrega parcial</button>`
  return txt
 }

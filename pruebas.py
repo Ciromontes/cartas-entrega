@@ -107,11 +107,24 @@ with tempfile.TemporaryDirectory() as tmp:
   return client.post('/api',json=dict(op=op,id=letter['id'],**fields))
  post('invite',name='Planificado',profile='Repartidor')
  planned=next(iter(post('read').json['drivers']))
+ def manage(op,**kw):
+  return manager.post('/api',json=dict(op=op,uid=planned,**kw))
+ original=manage('showLink').json['invite']
+ assert manage('shared',invite=original).status_code==200
+ assert manage('read').json['users'][planned]['shared']
+ assert manage('restrict',blocked=[letter['name']]).status_code==200
+ assert action(other,'plan',uid=planned).status_code==400
+ assert manage('invite').json['invite']!=original
+ assert manage('read').json['users'][planned]['blocked']==[letter['name']]
+ assert manage('restrict',blocked=[],previous=[letter['name']]).status_code==200
  assert action(other,'plan',uid=planned).status_code==200
  assert action(other,'plan',uid=planned).status_code==400
  assert action(other,'read').json['blocks'][0]['status']=='En impresión'
  assert action(account,'next',target='Impresa').status_code==200
  coord=next(iter(post('read').json['coordinators']))
+ assert manage('restrict',blocked=[letter['name']]).status_code==200
+ assert action(account,'next',target='En camino',uid=planned).status_code==400
+ assert manage('disable').status_code==200
  assert action(account,'transfer',uid=coord).status_code==200
  assert action(account,'back',status='Impresa',reason='Error').status_code==400
  for person in ('Luis','Pedro'):

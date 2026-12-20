@@ -27,7 +27,13 @@ def identity(s,d,role,now):
   return u['role'],u['name']
  return role,role
 
-def manage(s,d,now,expiry):
+def personal_link(key,uid,user):
+ return URLSafeSerializer(key,salt='acceso-personal-v1').dumps([uid,user['version']])
+
+def available(driver,place):
+ require(place not in driver.get('blocked',[]),'Este mensajero no puede entregar en ese conjunto.')
+
+def manage(s,d,now,expiry,key,actor):
  users=s['users']
  uid=d.get('uid') or secrets.token_hex(10)
  if d.get('uid'):require(uid in users)
@@ -36,12 +42,17 @@ def manage(s,d,now,expiry):
  role=d.get('profile',prev.get('role'))
  require(0<len(name)<=55 and name[0].isalnum() and role in ('Consulta','Seguimiento','Gestor','Milena','Liliana','Repartidor'),'Revisa el nombre y el rol')
  require(not any(i!=uid and x['name'].casefold()==name.casefold() for i,x in users.items()),'Nombre en uso')
- token=secrets.token_urlsafe(32)
+ stamp=now()
  active=d['op']!='disable'
- users[uid]=dict(name=name,role=role,version=secrets.token_hex(12),active=active,until=expiry)
- if active:users[uid]['hash']=digest(token)
- s['log'].append([now(),'Admin',uid,('Invitación ' if active else 'Baja ')+name+' · '+role])
- return token if active else ''
+ user=dict(prev,name=name,role=role,version=secrets.token_hex(12),active=active)
+ user.pop('hash',None)
+ if active:
+  user.update(created=stamp,until=expiry,shared=None)
+  token=personal_link(key,uid,user)
+  user['hash']=digest(token)
+ users[uid]=user
+ s['log'].append([stamp,actor,uid,('Enlace creado · vence '+expiry if active else 'Acceso revocado')+' · '+name+' · '+role])
+ return dict(uid=uid,invite=token if active else '',until=user['until'])
 
 def receipts(b):
  return b.get('received',{k:b['dates']['Entregada'] for k in b['keys']} if b['status']=='Entregada' else {})
@@ -95,6 +106,7 @@ def assign_driver(s,b,d,actor,stamp):
  if uid:
   driver=s['users'].get(uid)
   require(driver and driver['active'] and driver['role']=='Repartidor','Revisa el repartidor')
+  available(driver,b['name'])
   name=driver['name']
   b['driver']=uid
  else:
