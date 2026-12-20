@@ -105,6 +105,11 @@ with tempfile.TemporaryDirectory() as tmp:
    assert other.post('/api',json=dict(op=op,id=letter['id'],target='Impresa')).status_code==400
  def action(client,op,**fields):
   return client.post('/api',json=dict(op=op,id=letter['id'],**fields))
+ post('invite',name='Planificado',profile='Repartidor')
+ planned=next(iter(post('read').json['drivers']))
+ assert action(other,'plan',uid=planned).status_code==200
+ assert action(other,'plan',uid=planned).status_code==400
+ assert action(other,'read').json['blocks'][0]['status']=='En impresión'
  assert action(account,'next',target='Impresa').status_code==200
  coord=next(iter(post('read').json['coordinators']))
  assert action(account,'transfer',uid=coord).status_code==200

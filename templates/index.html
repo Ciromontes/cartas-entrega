@@ -32,7 +32,7 @@ async function run(op='read',d={}){
  data=x
  if(op==='request')$('modal').close()
  if(op==='return'||op==='transfer')$('alerts').textContent='Movimiento registrado en Seguimiento';if(op==='generate'||op==='prepare'){page='Paquetes';filter='Activos'}
- if(['transfer','return','send','phones','place','next','undo','restore','rollback'].includes(op))$('modal').close()
+ if(['plan','transfer','return','send','phones','place','next','undo','restore','rollback'].includes(op))$('modal').close()
  draw()
  }catch(e){$('note').textContent=e.message;if($('modal').open)alert(e.message)}finally{busy=false}
 }
@@ -52,7 +52,13 @@ function draw(){
  if(admin)html+='<button onclick="team()">Personas</button> <button onclick="restoreDialog()">Restaurar</button> <button onclick="audit()">Movimientos</button>'
  if(role==='Gestor')html+='<button onclick="createDriver()">Crear repartidor</button>'
  if(rows&&!admin)html+='<button onclick="audit()">Movimientos</button>'
- if(role==='Seguimiento'||manager){
+ if(role==='Seguimiento'&&page!=='Historial'){
+  const ready=blocks.filter(canAssign)
+  const pending=blocks.filter(canPlan)
+  html+=`<article><b>Asignar mensajero</b><p>${ready.length} listos para entregar · ${pending.length} en impresión</p>
+  ${[...ready,...pending].map(b=>`<div class=line style="border-top:1px solid #dce6df;padding:12px 0"><span>Paquete ${b.pack} · ${esc(b.name)}<br><small>${b.custody?'En seguimiento':b.status}${b.planned?' · Previsto: '+esc(data.drivers[b.planned]||'Revisar'):''}</small></span><button class=on onclick="handoff(${b.id})">${canPlan(b)&&b.planned?'Cambiar previsión':'Asignar mensajero'}</button></div>`).join('')||'<p>No hay paquetes pendientes de asignación.</p>'}</article>`
+ }
+ if(manager){
   const waiting=blocks.filter(b=>b.custody&&b.status==='Impresa')
   if(waiting.length)html+=`<article><b>En seguimiento · ${waiting.length}</b>${waiting.map(b=>'<p>Paquete '+b.pack+' · '+esc(b.name)+' · '+esc(b.custody.name)+'</p>').join('')}<button onclick="filter='Impresa';change('Paquetes')">Ver impresas</button></article>`
  }
@@ -68,7 +74,7 @@ function draw(){
  if(history)html+='<p>Paquetes con envío confirmado a impresión.</p>';if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps,'En pausa'].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):(b.pause?'En pausa':b.status)===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
  let list=blocks.filter(b=>history?(b.pack>0&&b.status!=='Asignada'):role==='Mensajero'||(filter==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):filter==='Entregada'?b.status==='Entregada'||Object.keys(b.received||{}).length:(b.pause?'En pausa':b.status)===filter))
  html+='<div class=grid>'+(list.map(b=>{
- let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&(!readonly||(role==='Seguimiento'&&b.status==='Impresa'&&(!b.custody||data.myId===b.custody.uid)))&&(!b.custody||manager||role==='Seguimiento')&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
+ let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&!readonly&&(!b.custody||manager)&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
  return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>(k==='Asignada'?'Generación':k==='En impresión'?'Envío a impresión':k==='En camino'?'Entrega al repartidor':k)+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
  ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Entregadas · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
  ${!readonly&&!courier&&!b.pause&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
@@ -191,10 +197,25 @@ function toTracking(id,action){
  <textarea id="reason" maxlength="250" placeholder="Motivo de devolución" ${returning?'':'hidden'}></textarea>
  <button class=on onclick="run('${action}',{id:${id},uid:$('coordinator').value,reason:$('reason').value})">Confirmar ${returning?'devolución':'entrega'}</button>`)
 }
+function canPlan(b){
+ return !b.pause&&!b.driver&&b.status==='En impresión'
+}
+function canAssign(b){
+ return !b.pause&&!b.driver&&b.status==='Impresa'&&(!b.custody||data.myId===b.custody.uid)
+}
 function handoff(id){
- let items=Object.entries(data.drivers||{}).map(([uid,name])=>`<option value="${uid}">${esc(name)}</option>`).join('')
- if(!items){show('<h2>Falta registrar al repartidor</h2>Pide al gestor que cree su perfil antes de entregar los sobres.');return}
- show(`<h2>Entrega al repartidor</h2><select id="recipient"><option value="">Selecciona un repartidor</option>${items}</select><p>Confirma cuando le hayas entregado los sobres.</p><button class=on onclick="run('next',{id:${id},target:'En camino',uid:$('recipient').value})">Confirmar entrega al repartidor</button>`)
+ const b=data.blocks.find(item=>item.id===id)
+ const plan=canPlan(b)
+ const items=Object.entries(data.drivers||{}).map(([uid,name])=>`<option value="${uid}" ${uid===b.planned?'selected':''}>${esc(name)}</option>`).join('')
+ if(!items){show('Solicita al administrador que registre al repartidor.');return}
+ show(`<h2>Asignar mensajero</h2><p>Paquete ${b.pack} · ${esc(b.name)}</p><select id="recipient"><option value="">Selecciona un mensajero</option>${items}</select><p>${plan?'El paquete seguirá en impresión. El mensajero lo recibirá en su pantalla cuando se confirme la entrega física.':'Confirma cuando le hayas entregado los sobres. El paquete pasará a En camino.'}</p><button class=on onclick="submitHandoff(${id},${plan})">${plan?'Guardar mensajero previsto':'Confirmar entrega al mensajero'}</button>`)
+}
+function submitHandoff(id,plan){
+ const uid=$('recipient').value
+ if(!uid)return alert('Selecciona un mensajero')
+ const b=data.blocks.find(item=>item.id===id)
+ if(plan)run('plan',{id,uid,previous:b.planned||''})
+ else run('next',{id,uid,target:'En camino'})
 }
 function control(id,op){
  const b=data.blocks.find(b=>b.id===id)
@@ -239,6 +260,8 @@ async function copyInvitation(){try{await navigator.clipboard.writeText($('inv')
 function options(b){
  let got=b.received||{},driver=b.driverName||data.drivers?.[b.driver],admin=['Admin','Gestor'].includes(data.role)
  let txt=driver?'<p>Mensajero · '+esc(driver)+'</p>':''
+ if(b.planned&&data.drivers?.[b.planned])txt+='<p>Mensajero previsto · '+esc(data.drivers[b.planned])+'</p>'
+ if(data.role==='Seguimiento'&&(canAssign(b)||canPlan(b)))txt+=`<button class=on onclick="handoff(${b.id})">Asignar mensajero</button>`
  const manager=['Admin','Gestor'].includes(data.role)
  if(b.pack&&data.clock)txt+='<p>Desde generación · '+duration(elapsed(b))+'</p>'
  if(b.pause)return txt+`<p class=tag>En pausa · ${esc(b.pause.reason)} · ${b.pause.at.slice(0,16).replace('T',' ')}</p>`+(manager?`<button onclick="control(${b.id},'resume')">Reanudar</button>`:'')

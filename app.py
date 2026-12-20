@@ -251,7 +251,7 @@ def api():
   tracking=role=='Seguimiento'
   if viewer:
    dispatch=tracking and op=='next' and d.get('target')=='En camino'
-   check(dispatch or op in ('read','login','accept','inventory'),'Este perfil solo puede consultar información')
+   check(dispatch or (tracking and op=='plan') or op in ('read','login','accept','inventory'),'Este perfil solo puede consultar información')
   printer=role in ('Milena','Liliana')
   requests=s.setdefault('requests',[])
   if op=='request':
@@ -304,10 +304,18 @@ def api():
   elif role=='Repartidor':
    blocks=[b for b in s['blocks'] if b.get('driver')==session['uid'] and b['status'] in ('En camino','Entregada')]
   else:blocks=[b for b in s['blocks'] if admin or viewer or (b['person']==role and b['status']!='Asignada')]
-  if op in ('return','transfer','pause','resume','back','driver','undo','next','link'):
+  if op in ('plan','return','transfer','pause','resume','back','driver','undo','next','link'):
    b=next((x for x in blocks if x['id']==d['id']),None)
    check(b and (not b.get('pause') or op=='resume'),'Bloque pausado o no disponible')
-  if op in ('return','transfer'):
+  if op=='plan':
+   check(tracking and b['status']=='En impresión' and not b.get('driver'),'Actualiza el paquete')
+   check(b.get('planned','')==d.get('previous',''),'Otra persona ya actualizó la asignación')
+   uid=d.get('uid')
+   driver=users.get(uid)
+   check(driver and driver['active'] and driver['role']=='Repartidor','Selecciona un mensajero activo')
+   b['planned']=uid
+   s['log'].append([now(),actor,b['id'],'Mensajero previsto · '+driver['name']])
+  elif op in ('return','transfer'):
    returning=op=='return'
    if returning:
     check(role in ('Repartidor','Mensajero') and b['status']=='En camino','Solo puedes devolver los paquetes que tienes en camino')
@@ -369,6 +377,8 @@ def api():
      check(b['status']=='Impresa','Primero confirma la impresión')
      check(not printer or not b.get('custody'),'Paquete en seguimiento')
      check(not tracking or not b.get('custody') or b['custody']['uid']==session.get('uid'),'Está a cargo de otra persona')
+     check(not tracking or not b.get('driver'),'Ya tiene mensajero')
+     b.pop('planned',None)
      b.pop('custody',None)
      check(d.get('uid'),'Selecciona un repartidor registrado')
      ops.assign_driver(s,b,d,actor,now())
