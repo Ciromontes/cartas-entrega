@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as tmp:
  assert manage('invite').json['invite']!=original
  assert manage('read').json['users'][planned]['blocked']==[letter['name']]
  assert manage('restrict',blocked=[],previous=[letter['name']]).status_code==200
- assert action(other,'plan',uid=planned).status_code==200
+ assert action(other,'next',target='En camino',uid=planned).status_code==400
  assert action(other,'plan',uid=planned).status_code==400
  assert action(other,'read').json['blocks'][0]['status']=='En impresión'
  assert action(account,'next',target='Impresa').status_code==200
@@ -133,6 +133,7 @@ with tempfile.TemporaryDirectory() as tmp:
   driver=a.app.test_client()
   assert action(driver,'accept',invite=invite).status_code==200
   assert action(other,'next',target='En camino',uid=uid).status_code==200
+  assert action(other,'next',target='En camino',uid=uid).status_code==400
   assert action(other,'next',target='Entregada').status_code==400
   if person=='Luis':
    token=post('link',id=letter['id']).json['token']
