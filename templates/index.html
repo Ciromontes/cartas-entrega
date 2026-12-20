@@ -28,10 +28,11 @@ async function run(op='read',d={}){
   let changed=x.blocks.find(b=>!old.has(b.id)||old.get(b.id).status!==b.status||old.get(b.id).driver!==b.driver)
   if(changed)$('alerts').textContent='Nueva actividad · Bloque '+changed.id+' · '+changed.name+' · '+changed.status
  }
+ if(x.returned){data=null;$('modal').close();$('view').innerHTML='<article>Devolución registrada en Seguimiento.</article>';return}
  data=x
  if(op==='request')$('modal').close()
- if(op==='generate'||op==='prepare'){page='Paquetes';filter='Activos'}
- if(['send','phones','place','next','undo','restore','rollback'].includes(op))$('modal').close()
+ if(op==='return'||op==='transfer')$('alerts').textContent='Movimiento registrado en Seguimiento';if(op==='generate'||op==='prepare'){page='Paquetes';filter='Activos'}
+ if(['transfer','return','send','phones','place','next','undo','restore','rollback'].includes(op))$('modal').close()
  draw()
  }catch(e){$('note').textContent=e.message;if($('modal').open)alert(e.message)}finally{busy=false}
 }
@@ -51,6 +52,10 @@ function draw(){
  if(admin)html+='<button onclick="team()">Personas</button> <button onclick="restoreDialog()">Restaurar</button> <button onclick="audit()">Movimientos</button>'
  if(role==='Gestor')html+='<button onclick="createDriver()">Crear repartidor</button>'
  if(rows&&!admin)html+='<button onclick="audit()">Movimientos</button>'
+ if(role==='Seguimiento'||manager){
+  const waiting=blocks.filter(b=>b.custody&&b.status==='Impresa')
+  if(waiting.length)html+=`<article><b>En seguimiento · ${waiting.length}</b>${waiting.map(b=>'<p>Paquete '+b.pack+' · '+esc(b.name)+' · '+esc(b.custody.name)+'</p>').join('')}<button onclick="filter='Impresa';change('Paquetes')">Ver impresas</button></article>`
+ }
  if(page==='Panel')html+=dashboard()
  html+=notices()
  if(page==='Panel'){
@@ -63,7 +68,7 @@ function draw(){
  if(history)html+='<p>Paquetes con envío confirmado a impresión.</p>';if(!history&&role!=='Mensajero')html+='<p>'+['Activos',...steps,'En pausa'].map(t=>`<button class="${filter===t?'on':''}" onclick="filter='${t}';draw()">${t} · ${blocks.filter(b=>t==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):(b.pause?'En pausa':b.status)===t).reduce((s,b)=>s+b.keys.length,0)}</button>`).join(' ')+'</p>'
  let list=blocks.filter(b=>history?(b.pack>0&&b.status!=='Asignada'):role==='Mensajero'||(filter==='Activos'?!['Entregada','Reserva histórica'].includes(b.status):filter==='Entregada'?b.status==='Entregada'||Object.keys(b.received||{}).length:(b.pause?'En pausa':b.status)===filter))
  html+='<div class=grid>'+(list.map(b=>{
- let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&!readonly&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
+ let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&(!readonly||(role==='Seguimiento'&&b.status==='Impresa'&&(!b.custody||data.myId===b.custody.uid)))&&(!b.custody||manager||role==='Seguimiento')&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
  return `<article>${details(b)}${options(b)}<p class="tag ${b.status}">${b.status}</p><p>${Object.entries(b.dates).map(([k,v])=>(k==='Asignada'?'Generación':k==='En impresión'?'Envío a impresión':k==='En camino'?'Entrega al repartidor':k)+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
  ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Entregadas · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
  ${!readonly&&!courier&&!b.pause&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
@@ -176,6 +181,16 @@ function dashboard(){
  }).join('')
  return `<section><div class=line><b>Distribución de cartas</b><small>Actualizado · ${data.clock.slice(11,19)} Bogotá</small></div><p>${new Set(all.map(b=>b.pack)).size} paquetes · ${all.reduce((n,b)=>n+b.keys.length,0)} cartas generadas en la app</p><div class="stages">${cards}</div></section><article><div class=line><b>Tiempo en cada etapa</b><span>Ciclo completo promedio · ${average}</span></div><small>Mayor espera actual por etapa · promedio desde la generación hasta la entrega del grupo</small>${waits||'<p>Sin esperas activas</p>'}</article>`
 }
+function toTracking(id,action){
+ const people=Object.entries(data.coordinators||{}).map(([uid,name])=>`<option value="${uid}">${esc(name)}</option>`).join('')
+ if(!people){show('Solicita al administrador que registre a una persona de Seguimiento.');return}
+ const returning=action==='return'
+ show(`<h2>${returning?'Devolver pendientes':'Entregar a Seguimiento'}</h2>
+ <select id="coordinator">${people}</select>
+ <p>${returning?'Las cartas ya entregadas conservarán su registro.':''} Confirma al entregar los sobres a esta persona.</p>
+ <textarea id="reason" maxlength="250" placeholder="Motivo de devolución" ${returning?'':'hidden'}></textarea>
+ <button class=on onclick="run('${action}',{id:${id},uid:$('coordinator').value,reason:$('reason').value})">Confirmar ${returning?'devolución':'entrega'}</button>`)
+}
 function handoff(id){
  let items=Object.entries(data.drivers||{}).map(([uid,name])=>`<option value="${uid}">${esc(name)}</option>`).join('')
  if(!items){show('<h2>Falta registrar al repartidor</h2>Pide al gestor que cree su perfil antes de entregar los sobres.');return}
@@ -200,12 +215,12 @@ function createDriver(){
 }
 function team(){
  show(`<h2>Personas y accesos</h2><p>El enlace funciona durante 14 días y permite varios ingresos. Renovarlo cierra las sesiones anteriores.</p>
- <input id="uname" placeholder="Nombre"><select id="profile">${['Consulta','Gestor','Seguimiento','Milena','Liliana','Repartidor'].map(r=>'<option value="'+r+'">'+(r==='Milena'||r==='Liliana'?'Impresión · ':'')+r+'</option>').join('')}</select>
+ <input id="uname" placeholder="Nombre"><select id="profile">${['Gestor','Seguimiento','Milena','Liliana','Repartidor'].map(r=>'<option value="'+r+'">'+(r==='Milena'||r==='Liliana'?'Impresión · ':'')+r+'</option>').join('')}</select>
  <button class=on onclick="invite()">Crear enlace</button>
  ${Object.entries(data.users).map(([id,u])=>`<article><b>${esc(u.name)}</b>${u.role} · ${u.active?'Activo':'Inactivo'}<p><button onclick="editUser('${id}')">Editar rol / renovar</button> ${u.active?`<button onclick="disableUser('${id}')">Revocar</button>`:''}</p></article>`).join('')}`)
 }
 function editUser(id){
- let u=data.users[id];$('uname').value=u.name;$('profile').value=u.role
+ let u=data.users[id];if(u.role==='Consulta'&&!$('profile').querySelector('[value=Consulta]'))$('profile').add(new Option('Consulta · anterior','Consulta'));$('uname').value=u.name;$('profile').value=u.role
  $('uname').dataset.uid=id;$('uname').focus()
 }
 async function disableUser(uid){
@@ -227,12 +242,15 @@ function options(b){
  const manager=['Admin','Gestor'].includes(data.role)
  if(b.pack&&data.clock)txt+='<p>Desde generación · '+duration(elapsed(b))+'</p>'
  if(b.pause)return txt+`<p class=tag>En pausa · ${esc(b.pause.reason)} · ${b.pause.at.slice(0,16).replace('T',' ')}</p>`+(manager?`<button onclick="control(${b.id},'resume')">Reanudar</button>`:'')
- if(['Milena','Liliana'].includes(data.role)&&b.status==='Impresa')txt+=`<button onclick="undoPrint(${b.id})">Deshacer impresión</button>`
+ if(b.custody)txt+=`<p class=tag>${b.custody.reason?'Devuelto':'En seguimiento'} · ${esc(b.custody.name)} · ${esc(b.custody.reason)} · ${b.custody.at.slice(0,16).replace('T',' ')}</p>`
+ if(['Mensajero','Repartidor'].includes(data.role)&&b.status==='En camino')txt+=`<button onclick="toTracking(${b.id},'return')">Devolver a Seguimiento</button>`
+ if(b.status==='Impresa'&&!b.custody&&(manager||['Milena','Liliana'].includes(data.role)))txt+=`<button onclick="toTracking(${b.id},'transfer')">Entregar a Seguimiento</button>`
+ if(['Milena','Liliana'].includes(data.role)&&!b.custody&&b.status==='Impresa')txt+=`<button onclick="undoPrint(${b.id})">Deshacer impresión</button>`
  if(manager&&steps.slice(1,4).includes(b.status)){
   txt+=`<button onclick="control(${b.id},'pause')">Pausar</button>`
-  if(!Object.keys(got).length)txt+=`<button onclick="control(${b.id},'back')">Retroceder</button>`
+  if(!b.custody&&!Object.keys(got).length)txt+=`<button onclick="control(${b.id},'back')">Retroceder</button>`
  }
- if(b.status==='En camino'&&data.drivers&&Object.keys(data.drivers).length)txt+=`<select onchange="if(this.value)run('driver',{id:${b.id},uid:this.value})"><option value="">Asignar mensajero</option>${Object.entries(data.drivers).map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>`
+ if(data.role!=='Seguimiento'&&b.status==='En camino'&&data.drivers&&Object.keys(data.drivers).length)txt+=`<select onchange="if(this.value)run('driver',{id:${b.id},uid:this.value})"><option value="">Asignar mensajero</option>${Object.entries(data.drivers).map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>`
  if(b.status==='En camino'&&(admin||['Mensajero','Repartidor'].includes(data.role)))txt+=`<button onclick="choose(${b.id})">Entrega parcial</button>`
  return txt
 }

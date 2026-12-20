@@ -248,8 +248,10 @@ def api():
   manager=role in ('Admin','Gestor')
   admin=manager
   viewer=role in ('Consulta','Seguimiento')
+  tracking=role=='Seguimiento'
   if viewer:
-   check(op in ('read','login','accept','inventory'),'Este perfil solo puede consultar información')
+   dispatch=tracking and op=='next' and d.get('target')=='En camino'
+   check(dispatch or op in ('read','login','accept','inventory'),'Este perfil solo puede consultar información')
   printer=role in ('Milena','Liliana')
   requests=s.setdefault('requests',[])
   if op=='request':
@@ -273,6 +275,8 @@ def api():
     s['log'].append([now(),actor,0,f"Paquete {pack} · solicitud {ticket['id']} de {ticket['person']}"])
   users=s['users']
   if op in ('invite','disable'):
+   if d.get('profile')=='Consulta':
+    check(users.get(d.get('uid'),{}).get('role')=='Consulta','Usa Seguimiento para nuevas altas')
    new_driver=role=='Gestor' and op=='invite' and not d.get('uid') and d.get('profile')=='Repartidor'
    check(role=='Admin' or new_driver,'Sin permiso para gestionar este perfil')
    expiry=(datetime.fromisoformat(now())+timedelta(days=14)).isoformat()
@@ -300,10 +304,39 @@ def api():
   elif role=='Repartidor':
    blocks=[b for b in s['blocks'] if b.get('driver')==session['uid'] and b['status'] in ('En camino','Entregada')]
   else:blocks=[b for b in s['blocks'] if admin or viewer or (b['person']==role and b['status']!='Asignada')]
-  if op in ('pause','resume','back','driver','undo','next','link'):
+  if op in ('return','transfer','pause','resume','back','driver','undo','next','link'):
    b=next((x for x in blocks if x['id']==d['id']),None)
    check(b and (not b.get('pause') or op=='resume'),'Bloque pausado o no disponible')
-  if op in ('pause','resume','back'):
+  if op in ('return','transfer'):
+   returning=op=='return'
+   if returning:
+    check(role in ('Repartidor','Mensajero') and b['status']=='En camino','Solo puedes devolver los paquetes que tienes en camino')
+    reason=d.get('reason','').strip()
+    check(0<len(reason)<=250,'Indica el motivo de la devolución')
+   else:
+    check((printer or manager) and b['status']=='Impresa' and not b.get('custody'),'El paquete ya cambió de responsable')
+    reason=''
+   receiver=users.get(d.get('uid'))
+   check(receiver and receiver['active'] and receiver['role']=='Seguimiento','Selecciona una persona de Seguimiento')
+   stamp=now()
+   event=dict(name=receiver['name'],uid=d['uid'],at=stamp,actor=actor,reason=reason)
+   if returning:
+    event['previousDriver']=b.pop('driverName','')
+    event['dispatched']=b['dates'].pop('En camino')
+    b.pop('driver',None)
+    b['status']='Impresa'
+    b['serial']=b.get('serial',0)+1
+   b['custody']=event
+   b.setdefault('transfers',[]).append(event)
+   label='Devolución' if returning else 'Entrega a seguimiento'
+   s['log'].append([stamp,actor,b['id'],f"{label} · {receiver['name']} · {reason}"])
+   if returning:
+    blocks=[x for x in blocks if x['id']!=b['id']]
+    if role=='Mensajero':
+     session.pop('courier',None)
+     return jsonify(returned=True)
+  elif op in ('pause','resume','back'):
+   check(op!='back' or not b.get('custody'),'El paquete está en seguimiento')
    undo_print=printer and op=='back' and b['status']=='Impresa'
    check(manager or undo_print,'Solo puedes deshacer tu impresión antes del reparto')
    ops.control(s,b,d,actor,now(),steps)
@@ -329,10 +362,14 @@ def api():
   elif op=='next':
    check(d['target']!='En impresión','Confirma el envío del paquete')
    b=next((b for b in blocks if b['id']==d['id']),None)
-   check(b and (admin or (role in ('Mensajero','Repartidor') and d['target']=='Entregada') or (role in ['Milena','Liliana'] and d['target']!='Entregada')),'Sin permiso')
+   check(b and (tracking or admin or (role in ('Mensajero','Repartidor') and d['target']=='Entregada') or (role in ['Milena','Liliana'] and d['target']!='Entregada')),'Sin permiso')
    if d['target']=='Entregada':ops.deliver(s,b,d,actor,now)
    else:
     if d['target']=='En camino':
+     check(b['status']=='Impresa','Primero confirma la impresión')
+     check(not printer or not b.get('custody'),'Paquete en seguimiento')
+     check(not tracking or not b.get('custody') or b['custody']['uid']==session.get('uid'),'Está a cargo de otra persona')
+     b.pop('custody',None)
      check(d.get('uid'),'Selecciona un repartidor registrado')
      ops.assign_driver(s,b,d,actor,now())
     advance(s,b,d['target'],actor)
@@ -368,7 +405,10 @@ def api():
   if admin or viewer:
    result['audit']=[row for row in s['log'] if isinstance(row[2],int)]
    result['clock']=now()
-  if admin or role in ('Milena','Liliana'):
+  if manager or printer or role in ('Repartidor','Mensajero'):
+   result['coordinators']={i:u['name'] for i,u in users.items() if u['active'] and u['role']=='Seguimiento'}
+  if tracking:result['myId']=session.get('uid')
+  if admin or tracking or printer:
    result['drivers']={i:u['name'] for i,u in users.items() if u['active'] and u['role']=='Repartidor'}
   if role=='Admin':
    result.update(users={i:{k:u[k] for k in ('name','role','active')} for i,u in users.items()},audit=s['log'],rollback=bool(s.get('previous')),revision=ops.digest(json.dumps(s['log'])+str(s['packs'])))

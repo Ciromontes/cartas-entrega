@@ -97,11 +97,35 @@ with tempfile.TemporaryDirectory() as tmp:
  assert account.post('/api',json=dict(op='next',id=letter['id'],target='Impresa')).status_code==200
  assert account.post('/api',json=dict(op='back',id=letter['id'],status='Impresa',reason='Error')).status_code==200
  assert account.post('/api',json=dict(op='back',id=letter['id'],status='En impresión',reason='Error')).status_code==400
- for role in ('Seguimiento','Consulta'):
+ assert post('invite',name='Consulta',profile='Consulta').status_code==400
+ for role in ('Seguimiento',):
   invite=post('invite',name=role,profile=role).json['invite']
   assert other.post('/api',json=dict(op='accept',invite=invite)).json['rows']
   for op in ('next','undo','link','prepare','request','driver','pause'):
    assert other.post('/api',json=dict(op=op,id=letter['id'],target='Impresa')).status_code==400
+ def action(client,op,**fields):
+  return client.post('/api',json=dict(op=op,id=letter['id'],**fields))
+ assert action(account,'next',target='Impresa').status_code==200
+ coord=next(iter(post('read').json['coordinators']))
+ assert action(account,'transfer',uid=coord).status_code==200
+ assert action(account,'back',status='Impresa',reason='Error').status_code==400
+ for person in ('Luis','Pedro'):
+  invite=post('invite',name=person,profile='Repartidor').json['invite']
+  uid=next(i for i,n in post('read').json['drivers'].items() if n==person)
+  driver=a.app.test_client()
+  assert action(driver,'accept',invite=invite).status_code==200
+  assert action(other,'next',target='En camino',uid=uid).status_code==200
+  assert action(other,'next',target='Entregada').status_code==400
+  if person=='Luis':
+   token=post('link',id=letter['id']).json['token']
+   assert action(driver,'next',target='Entregada',keys=letter['keys'][:2]).status_code==200
+   assert action(driver,'return',uid=coord,reason='Sin acceso').json['blocks']==[]
+   assert action(driver,'next',target='Entregada').status_code==400
+   assert post('read',token=token).status_code==400
+  else:
+   assert len(action(driver,'read').json['blocks'][0]['received'])==2
+   assert action(driver,'next',target='Entregada').status_code==200
+   assert action(driver,'return',uid=coord,reason='Error').status_code==400
  assert account.post('/api',json=dict(op='request',count=5,version=0)).status_code==200
  assert post('read').json['requests'][0]['count']==5
  prepared=post('prepare',requestId=1,packs=2).json
