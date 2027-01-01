@@ -72,13 +72,10 @@ def state(write=False):
   row=con.execute('SELECT valor FROM territorio WHERE id=1').fetchone()
   s=json.loads(row[0]) if row else initial()
   changed=reserve_historical(s)
-  if 'permanentLinksSince' not in s:
-   # Conservar los accesos vigentes sin reactivar los que ya caducaron.
-   s['permanentLinksSince']=now()
-   for user in s.get('users',{}).values():
-    if user.get('active') and user.get('until','') and user['until']>s['permanentLinksSince']:
-     user['until']=None
-   changed=True
+  for user in s.get('users',{}).values():
+   if user.get('active') and user.get('hash') and user.get('until'):
+    user['until']=None
+    changed=True
   yield s
   if write or not row or changed:con.execute('INSERT INTO territorio VALUES(1,'+param+') ON CONFLICT(id) DO UPDATE SET valor=excluded.valor',(json.dumps(s),))
   con.commit()
@@ -241,10 +238,10 @@ def api():
  if op=='exit':session.clear();return {}
  token=d.get('token') or (session.get('courier') if not role and op!='accept' else None)
  if token:
-  try:bid,issued=sign.loads(token,return_timestamp=True)
+  try:bid=sign.loads(token)
   except Exception:
    session.pop('courier',None)
-   abort(400,'Enlace vencido o inválido. Recarga o solicita otro.')
+   abort(400,'Enlace inválido. Recarga o solicita otro.')
   if not role:
    session.permanent=True
    session['courier']=token
@@ -281,7 +278,21 @@ def api():
     b['requestId']=ticket['id']
     s['log'].append([now(),actor,0,f"Paquete {pack} · solicitud {ticket['id']} de {ticket['person']}"])
   users=s['users']
-  if op in ('invite','disable','showLink','shared','restrict'):
+  if op=='disable':
+   abort(400,'Solo la renovación reemplaza un enlace. Actualiza la página.')
+  if op=='restoreLegacyLink':
+   check(role=='Admin','Solo superadministrador')
+   uid=d.get('uid')
+   user=users.get(uid,{})
+   check(ops.legacy_disabled(user),'El acceso cambió o no admite recuperación')
+   token=d.get('original','')
+   check(isinstance(token,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',token),'Formato de invitación anterior incorrecto')
+   digest=ops.digest(token)
+   check(not any(u.get('hash')==digest for u in users.values()),'El enlace ya está asociado a otro perfil')
+   user.update(active=True,hash=digest,until=None,version=secrets.token_hex(12))
+   s['log'].append([now(),actor,uid,'Enlace anterior vinculado por administración'])
+   return dict(ok=True)
+  if op in ('invite','showLink','shared','restrict'):
    uid=d.get('uid')
    user=users.get(uid,{})
    check(manager and (role=='Admin' or (user.get('role')!='Gestor' and d.get('profile')!='Gestor')),'Acceso reservado al superadministrador')
@@ -297,7 +308,7 @@ def api():
       s['log'].append([now(),actor,b['id'],'Previsión retirada por restricción · '+user['name']])
     s['log'].append([now(),actor,uid,'Restricciones de '+user['name']+' · '+(', '.join(user['blocked']) or 'Sin restricciones')])
     return dict(ok=True)
-   if op in ('invite','disable'):
+   if op=='invite':
     if d.get('profile')=='Consulta':
      check(user.get('role')=='Consulta','Usa Seguimiento para nuevas altas')
     if role=='Gestor' and uid:
@@ -330,7 +341,6 @@ def api():
    s['log'].append([now(),actor,0,'Restauración revertida'])
   if role=='Mensajero':
    check(isinstance(bid,list) and len(bid)==3 and bid[0]==s.get('epoch','') and 0<bid[1]<=len(s['blocks']),'Solicita un enlace nuevo')
-   check(issued+timedelta(days=14)>=datetime.fromisoformat(s['permanentLinksSince']),'Este enlace ya había vencido. Solicita otro.')
    blocks=[s['blocks'][bid[1]-1]]
    check(bid[2]==blocks[0].get('serial',0),'Enlace revocado')
   elif role=='Repartidor':
@@ -457,6 +467,7 @@ def api():
    for i,u in users.items():
     if role=='Gestor' and u['role']=='Gestor':continue
     info={k:u.get(k) for k in ('name','role','active','created','until','shared','blocked')}
+    info['recoverable']=role=='Admin' and ops.legacy_disabled(u)
     info['events']=[row for row in s['log'] if row[2]==i]
     result['users'][i]=info
   if role=='Admin':
