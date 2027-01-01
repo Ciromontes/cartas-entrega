@@ -255,14 +255,14 @@ function team(){
  <input id="uname" placeholder="Nombre"><select id="profile">${profiles.map(r=>'<option>'+r+'</option>').join('')}</select>
  <button class=on onclick="invite()">Crear enlace</button>
  ${people.map(([id,u])=>{
-  const valid=u.active&&!u.until
-  const status=!u.active?'Revocado':!valid?'Vencido':'Sin vencimiento'
+  const valid=u.active
+  const status=valid?'Sin vencimiento':'Sin acceso'
   return `<article><small>${u.role} · ${status}</small><b>${esc(u.name)}</b>
-  <p>Creado · ${dateLabel(u.created||u.events.findLast(e=>e[3].startsWith('Invitación'))?.[0])}<br>${u.until?'Vencimiento anterior · '+dateLabel(u.until)+'<br>':''}Último envío confirmado · ${dateLabel(u.shared)}</p>
+  <p>Creado · ${dateLabel(u.created||u.events.findLast(e=>e[3].startsWith('Invitación'))?.[0])}<br>Último envío confirmado · ${dateLabel(u.shared)}</p>
   ${valid&&u.created?`<button class=on onclick="openLink('${id}')">Ver enlace</button>`:valid?'<small>Enlace anterior. Renueva para volver a copiarlo.</small>':''}
   <button onclick="renew('${id}')">Renovar enlace</button>
   ${data.role==='Admin'?`<button onclick="editUser('${id}')">Editar y renovar</button>`:''}
-  ${u.active?`<button onclick="disableUser('${id}')">Revocar</button>`:''}
+  ${u.recoverable?`<button onclick="restoreLegacy('${id}')">Vincular enlace original</button>`:''}
   ${u.role==='Repartidor'?`<p><button onclick="restrictions('${id}')">Conjuntos bloqueados · ${u.blocked?.length||0}</button> ${esc((u.blocked||[]).join(', '))}</p>`:''}
   <details><summary>Historial de la persona</summary>${[...u.events].reverse().map(e=>'<p>'+dateLabel(e[0])+' · '+esc(e[1])+' · '+esc(e[3])+'</p>').join('')}</details></article>`
  }).join('')}`)
@@ -299,9 +299,21 @@ function editUser(id){
  let u=data.users[id];if(u.role==='Consulta'&&!$('profile').querySelector('[value=Consulta]'))$('profile').add(new Option('Consulta · anterior','Consulta'));$('uname').value=u.name;$('profile').value=u.role
  $('uname').dataset.uid=id;$('uname').focus();$('modal').scrollTop=0
 }
-async function disableUser(uid){
- if(!confirm('¿Cerrar su acceso?'))return
- try{await api('disable',{uid});$('modal').close();await run()}catch(e){alert(e.message)}
+function restoreLegacy(uid){
+ show(`<h2>Vincular enlace original</h2><b>${esc(data.users[uid].name)} · Consulta</b>
+ <p>El sistema no puede comprobar a quién pertenecía el enlace. Usa únicamente el mensaje original de esta persona. Quien tenga esa dirección podrá entrar como Consulta.</p>
+ <input type="password" autocomplete="off" id="original" placeholder="Pega el enlace completo">
+ <button onclick="team()">Cancelar</button> <button class=on onclick="saveLegacy('${uid}')">Vincular y activar</button>`)
+}
+async function saveLegacy(uid){
+ try{
+  const link=new URL($('original').value.trim())
+  if(link.origin!==location.origin||!/^#alta=[A-Za-z0-9_-]{43}$/.test(link.hash))throw Error('Revisa el enlace original de Cartas.')
+  await api('restoreLegacyLink',{uid,original:link.hash.slice(6)})
+  $('original').value=''
+  await run()
+  team()
+ }catch(e){alert(e.message)}
 }
 async function invite(){
  try{

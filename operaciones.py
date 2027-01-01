@@ -8,6 +8,10 @@ def require(ok,message='Acceso restringido'):
 def digest(value):
  return hashlib.sha256(value.encode()).hexdigest()
 
+def legacy_disabled(user):
+ return (user.get('role')=='Consulta' and user.get('active') is False
+         and not user.get('hash') and not user.get('created'))
+
 def link_active(user):
  return user.get('active') and user.get('hash') and user.get('until') is None
 
@@ -16,7 +20,7 @@ def identity(s,d,role,now):
  if d['op']=='accept':
   token=d.get('invite','')
   uid=next((i for i,u in users.items() if link_active(u) and u['hash']==digest(token)),None)
-  require(uid,'Invitación vencida o revocada')
+  require(uid,'Enlace reemplazado o inválido')
   u=users[uid]
   session.clear()
   session.permanent=True
@@ -45,16 +49,14 @@ def manage(s,d,now,key,actor):
  require(0<len(name)<=55 and name[0].isalnum() and role in ('Consulta','Seguimiento','Gestor','Milena','Liliana','Repartidor'),'Revisa el nombre y el rol')
  require(not any(i!=uid and x['name'].casefold()==name.casefold() for i,x in users.items()),'Nombre en uso')
  stamp=now()
- active=d['op']!='disable'
- user=dict(prev,name=name,role=role,version=secrets.token_hex(12),active=active)
- user.pop('hash',None)
- if active:
-  user.update(created=stamp,until=None,shared=None)
-  token=personal_link(key,uid,user)
-  user['hash']=digest(token)
+ require(d['op']=='invite')
+ user=dict(prev,name=name,role=role,version=secrets.token_hex(12),active=True,
+           created=stamp,until=None,shared=None)
+ token=personal_link(key,uid,user)
+ user['hash']=digest(token)
  users[uid]=user
- s['log'].append([stamp,actor,uid,('Enlace creado · sin vencimiento' if active else 'Acceso revocado')+' · '+name+' · '+role])
- return dict(uid=uid,invite=token if active else '',until=user.get('until'))
+ s['log'].append([stamp,actor,uid,'Enlace creado · sin vencimiento · '+name+' · '+role])
+ return dict(uid=uid,invite=token,until=None)
 
 def receipts(b):
  return b.get('received',{k:b['dates']['Entregada'] for k in b['keys']} if b['status']=='Entregada' else {})

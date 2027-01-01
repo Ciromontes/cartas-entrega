@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as tmp:
   expired=a.sign.dumps(a.sign.loads(token))
  guest=a.app.test_client()
  def visit(t):return guest.post('/api',json=dict(op='read',token=t))
- assert visit(expired).status_code==400
+ assert visit(expired).status_code==200
  with patch('time.time',return_value=time.time()+90*86400):
   assert visit(token).status_code==200
   assert a.app.test_client().post('/api',json=dict(op='accept',invite=invite)).status_code==200
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as tmp:
  assert visit(token).status_code==200
  renewed=manager.post('/api',json=args).json['token']
  assert manager.post('/api',json=args).status_code==400
- assert visit(token).status_code==400 and visit(renewed).status_code==200
+ assert visit(expired).status_code==400 and visit(token).status_code==400 and visit(renewed).status_code==200
  token=renewed
  post('exit')
  assert len(post('read',token=token).json['blocks'])==1
@@ -100,7 +100,9 @@ with tempfile.TemporaryDirectory() as tmp:
  b=pair[1]
  assert driver.post('/api',json=dict(op='next',id=b['id'],target='Entregada',keys=b['keys'][:4])).status_code==200
  assert post('read').json['rate']==9
- assert post('disable',uid=uid).status_code==200
+ assert post('disable',uid=uid).status_code==400
+ assert driver.post('/api',json=dict(op='read')).status_code==200
+ assert post('invite',uid=uid).status_code==200
  assert driver.post('/api',json=dict(op='read')).status_code==401
  rev=post('read').json['revision']
  assert post('restore',file=file,revision=rev).json['rate']==5
@@ -148,7 +150,7 @@ with tempfile.TemporaryDirectory() as tmp:
  coord=next(iter(post('read').json['coordinators']))
  assert manage('restrict',blocked=[letter['name']]).status_code==200
  assert action(account,'next',target='En camino',uid=planned).status_code==400
- assert manage('disable').status_code==200
+ assert manage('disable').status_code==400
  assert action(account,'transfer',uid=coord).status_code==200
  assert action(account,'back',status='Impresa',reason='Error').status_code==400
  for person in ('Luis','Pedro'):
@@ -183,7 +185,7 @@ with tempfile.TemporaryDirectory() as tmp:
  a.root=Path(tmp)
  (a.root/'base.json').write_bytes(Path(a.__file__).with_name('base.json').read_bytes())
  with a.state(True) as db:
-  db.pop('permanentLinksSince')
+  db['permanentLinksSince']=a.now()
   db['users']={}
   for uid,days in [('vigente',1),('vencido',-1),('revocado',1)]:
    u=dict(active=uid!='revocado',role='Liliana',name=uid,version='v1',created=a.now(),
@@ -194,5 +196,19 @@ with tempfile.TemporaryDirectory() as tmp:
   assert db['users']['vigente']['until'] is None
  for uid,u in db['users'].items():
   ans=a.app.test_client().post('/api',json=dict(op='accept',invite=a.ops.personal_link(a.key,uid,u)))
-  assert ans.status_code==(200 if uid=='vigente' else 400)
+  assert ans.status_code==(400 if uid=='revocado' else 200)
  print('OK · migración, enlaces indefinidos y renovación por rol')
+
+ with a.state(True) as db:
+  db['users']['legacy']=dict(active=False,name='Prueba anterior',role='Consulta',version='old')
+ client=a.app.test_client()
+ assert post('login',pin='local').status_code==200
+ old=a.secrets.token_urlsafe(32)
+ def recover():return post('restoreLegacyLink',uid='legacy',original=old)
+ assert recover().status_code==200 and recover().status_code==400
+ viewer=a.app.test_client()
+ assert viewer.post('/api',json=dict(op='accept',invite=old)).json['role']=='Consulta'
+ assert post('invite',uid='legacy').status_code==200
+ assert recover().status_code==400
+ assert viewer.post('/api',json=dict(op='accept',invite=old)).status_code==400
+ print('OK · vínculo anterior de Consulta y sustitución definitiva')
