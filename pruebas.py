@@ -57,7 +57,29 @@ with tempfile.TemporaryDirectory() as tmp:
  assert post('resume',id=b['id'],status='En camino',reason='Listo').status_code==200
  assert post('back',id=b['id'],status='En camino',reason='Error').status_code==200
  assert post('next',id=b['id'],target='En camino',uid=uid).status_code==200
+ from unittest.mock import patch
+ import time
  token=post('link',id=b['id']).json['token']
+ serial=post('read').json['blocks'][0].get('serial',0)
+ with patch('time.time',return_value=time.time()-16*86400):
+  expired=a.sign.dumps(a.sign.loads(token))
+ guest=a.app.test_client()
+ def visit(t):return guest.post('/api',json=dict(op='read',token=t))
+ assert visit(expired).status_code==400
+ with patch('time.time',return_value=time.time()+90*86400):
+  assert visit(token).status_code==200
+  assert a.app.test_client().post('/api',json=dict(op='accept',invite=invite)).status_code==200
+ args=dict(op='renewLink',id=b['id'],serial=serial)
+ assert other.post('/api',json=args).status_code==400
+ printer=a.app.test_client()
+ printer.post('/api',json=dict(op='login',pin='test-m'))
+ assert printer.post('/api',json=args).status_code==400
+ assert printer.post('/api',json=dict(op='link',id=b['id'])).status_code==200
+ assert visit(token).status_code==200
+ renewed=manager.post('/api',json=args).json['token']
+ assert manager.post('/api',json=args).status_code==400
+ assert visit(token).status_code==400 and visit(renewed).status_code==200
+ token=renewed
  post('exit')
  assert len(post('read',token=token).json['blocks'])==1
  assert post('next',id=b['id'],target='Entregada',token=token).status_code==200
@@ -110,11 +132,13 @@ with tempfile.TemporaryDirectory() as tmp:
  def manage(op,**kw):
   return manager.post('/api',json=dict(op=op,uid=planned,**kw))
  original=manage('showLink').json['invite']
+ assert manage('showLink').json['until'] is None
  assert manage('shared',invite=original).status_code==200
  assert manage('read').json['users'][planned]['shared']
  assert manage('restrict',blocked=[letter['name']]).status_code==200
  assert action(other,'plan',uid=planned).status_code==400
  assert manage('invite').json['invite']!=original
+ assert a.app.test_client().post('/api',json=dict(op='accept',invite=original)).status_code==400
  assert manage('read').json['users'][planned]['blocked']==[letter['name']]
  assert manage('restrict',blocked=[],previous=[letter['name']]).status_code==200
  assert action(other,'next',target='En camino',uid=planned).status_code==400
@@ -154,3 +178,21 @@ with tempfile.TemporaryDirectory() as tmp:
  print('OK · alta, revocación, entrega parcial, corrección y recuperación')
 
 
+
+with tempfile.TemporaryDirectory() as tmp:
+ a.root=Path(tmp)
+ (a.root/'base.json').write_bytes(Path(a.__file__).with_name('base.json').read_bytes())
+ with a.state(True) as db:
+  db.pop('permanentLinksSince')
+  db['users']={}
+  for uid,days in [('vigente',1),('vencido',-1),('revocado',1)]:
+   u=dict(active=uid!='revocado',role='Liliana',name=uid,version='v1',created=a.now(),
+          until=(a.datetime.fromisoformat(a.now())+a.timedelta(days=days)).isoformat())
+   u['hash']=a.ops.digest(a.ops.personal_link(a.key,uid,u))
+   db['users'][uid]=u
+ with a.state() as db:
+  assert db['users']['vigente']['until'] is None
+ for uid,u in db['users'].items():
+  ans=a.app.test_client().post('/api',json=dict(op='accept',invite=a.ops.personal_link(a.key,uid,u)))
+  assert ans.status_code==(200 if uid=='vigente' else 400)
+ print('OK · migración, enlaces indefinidos y renovación por rol')

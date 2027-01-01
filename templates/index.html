@@ -21,7 +21,7 @@ async function run(op='read',d={}){
  $('note').textContent=''
  if(op==='exit'){location.replace('/');return}
  if(op==='excel'){let a=document.createElement('a');a.href=URL.createObjectURL(x);a.download='copiade seguridad cartas '+new Date(Date.now()-18000000).toISOString().slice(0,10)+'.xlsx';a.click();return}
- if(op==='link'){let url=location.href.split('#')[0]+'#'+x.token;prompt('Copia el enlace privado para el mensajero · 14 días',url);return}
+ if(op==='link'||op==='renewLink'){let url=location.href.split('#')[0]+'#'+x.token;prompt('Copia el enlace privado para el mensajero · sin vencimiento',url);return}
  if(op==='inventory'){show('<h2>'+esc(d.name)+'</h2>Torre – apartamento · estado<p>'+Object.entries(x).map(([k,v])=>'<span class="tag '+v[0]+'">'+esc(k)+' · '+v[0]+' '+esc(v[3])+'</span>').join('')+'</p>');return}
  if(data&&op==='read'){
   let old=new Map(data.blocks.map(b=>[b.id,b]))
@@ -83,7 +83,7 @@ function draw(){
  let next=steps.includes(b.status)?steps[steps.indexOf(b.status)+1]:undefined,can=!b.pause&&!readonly&&(!b.custody||manager)&&next&&next!=='En impresión'&&(rows||(courier?next==='Entregada':next!=='Entregada'))
  return `<article>${details(b)}${history?(b.driverName?'<p>Mensajero · '+esc(b.driverName)+'</p>':''):options(b)}<p class="tag ${b.status}">${b.status==='Entregada'?'Entregada en apartamentos':b.status==='En camino'?'En poder del mensajero':b.status}</p><p>${Object.entries(b.dates).sort((a,b)=>a[1].localeCompare(b[1])).map(([k,v])=>(k==='Asignada'?'Generación':k==='En impresión'?'Envío a impresión':k==='En camino'?'Entrega al repartidor':k==='Entregada'?'Entrega final en apartamentos':k)+' · '+v.slice(0,19).replace('T',' ')).join('<br>')}</p>
  ${!history&&can?`<button class=on onclick="move(${b.id},'${next}',${b.keys.length-Object.keys(b.received||{}).length})">${next==='Entregada'?'Confirmar entrega en apartamentos · '+(b.keys.length-Object.keys(b.received||{}).length):next==='Impresa'?'Ya imprimí':'Entregué al mensajero'}</button>`:''}
- ${!readonly&&!courier&&!b.pause&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>`:''}
+ ${!readonly&&!courier&&!b.pause&&b.status==='En camino'?`<button onclick="run('link',{id:${b.id}})">Enlace del mensajero</button>${manager?`<button onclick="if(confirm('¿Reemplazar el enlace del mensajero? Los enlaces anteriores de este bloque dejarán de funcionar.'))run('renewLink',{id:${b.id},serial:${b.serial||0}})">Renovar enlace del mensajero</button>`:''}`:''}
  ${b.pack&&!readonly&&!courier?`<button onclick="printPack(${b.pack})">Imprimir paquete</button>`:''}</article>`
  }).join('')||'<p>Sin paquetes en esta vista.</p>')+'</div>'
  }
@@ -250,17 +250,17 @@ function dateLabel(v){return v?v.slice(0,16).replace('T',' '):'Sin registro'}
 function team(){
  const profiles=['Seguimiento','Milena','Liliana','Repartidor']
  if(data.role==='Admin')profiles.unshift('Gestor')
- const people=Object.entries(data.users).sort((a,b)=>a[1].until.localeCompare(b[1].until))
- show(`<h2>Personas y enlaces</h2><p>Vigencia de 14 días · hora de Bogotá</p>
+ const people=Object.entries(data.users).sort((a,b)=>a[1].name.localeCompare(b[1].name,'es'))
+ show(`<h2>Personas y enlaces</h2><p>Los enlaces no vencen. Renovar invalida el enlace anterior y cierra sus sesiones.</p>
  <input id="uname" placeholder="Nombre"><select id="profile">${profiles.map(r=>'<option>'+r+'</option>').join('')}</select>
  <button class=on onclick="invite()">Crear enlace</button>
  ${people.map(([id,u])=>{
-  const valid=u.active&&u.until>data.clock
-  const status=!u.active?'Revocado':!valid?'Vencido':Date.parse(u.until)-Date.parse(data.clock)<172800000?'Vence pronto':'Vigente'
+  const valid=u.active&&!u.until
+  const status=!u.active?'Revocado':!valid?'Vencido':'Sin vencimiento'
   return `<article><small>${u.role} · ${status}</small><b>${esc(u.name)}</b>
-  <p>Creado · ${dateLabel(u.created||u.events.findLast(e=>e[3].startsWith('Invitación'))?.[0])}<br>Vence · ${dateLabel(u.until)}<br>Último envío confirmado · ${dateLabel(u.shared)}</p>
+  <p>Creado · ${dateLabel(u.created||u.events.findLast(e=>e[3].startsWith('Invitación'))?.[0])}<br>${u.until?'Vencimiento anterior · '+dateLabel(u.until)+'<br>':''}Último envío confirmado · ${dateLabel(u.shared)}</p>
   ${valid&&u.created?`<button class=on onclick="openLink('${id}')">Ver enlace</button>`:valid?'<small>Enlace anterior. Renueva para volver a copiarlo.</small>':''}
-  <button onclick="renew('${id}')">Renovar 14 días</button>
+  <button onclick="renew('${id}')">Renovar enlace</button>
   ${data.role==='Admin'?`<button onclick="editUser('${id}')">Editar y renovar</button>`:''}
   ${u.active?`<button onclick="disableUser('${id}')">Revocar</button>`:''}
   ${u.role==='Repartidor'?`<p><button onclick="restrictions('${id}')">Conjuntos bloqueados · ${u.blocked?.length||0}</button> ${esc((u.blocked||[]).join(', '))}</p>`:''}
@@ -286,7 +286,7 @@ async function openLink(uid){
 }
 function displayLink(x){
  const url=location.origin+'/#alta='+x.invite
- show(`<h2>${esc(data.users[x.uid]?.name||'Enlace personal')}</h2>Vence · ${dateLabel(x.until)}<textarea readonly rows=5 id="inv">${esc(url)}</textarea>
+ show(`<h2>${esc(data.users[x.uid]?.name||'Enlace personal')}</h2>Sin vencimiento<textarea readonly rows=5 id="inv">${esc(url)}</textarea>
  <button onclick="copyInvitation()">Copiar enlace</button> <button id="wa">WhatsApp</button>
  <p>Después de enviarlo, registra la fecha.</p><button id="shared" class=on>Confirmar que lo compartí</button>`)
  $('wa').onclick=()=>window.open('https://wa.me/?text='+encodeURIComponent(url),'_blank','noopener,noreferrer')

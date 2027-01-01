@@ -72,6 +72,13 @@ def state(write=False):
   row=con.execute('SELECT valor FROM territorio WHERE id=1').fetchone()
   s=json.loads(row[0]) if row else initial()
   changed=reserve_historical(s)
+  if 'permanentLinksSince' not in s:
+   # Conservar los accesos vigentes sin reactivar los que ya caducaron.
+   s['permanentLinksSince']=now()
+   for user in s.get('users',{}).values():
+    if user.get('active') and user.get('until','') and user['until']>s['permanentLinksSince']:
+     user['until']=None
+   changed=True
   yield s
   if write or not row or changed:con.execute('INSERT INTO territorio VALUES(1,'+param+') ON CONFLICT(id) DO UPDATE SET valor=excluded.valor',(json.dumps(s),))
   con.commit()
@@ -232,9 +239,9 @@ def api():
   session.permanent=True
   session['role']=role
  if op=='exit':session.clear();return {}
- token=d.get('token') or (session.get('courier') if not role else None)
+ token=d.get('token') or (session.get('courier') if not role and op!='accept' else None)
  if token:
-  try:bid=sign.loads(token,max_age=14*86400)
+  try:bid,issued=sign.loads(token,return_timestamp=True)
   except Exception:
    session.pop('courier',None)
    abort(400,'Enlace vencido o inválido. Recarga o solicita otro.')
@@ -295,9 +302,8 @@ def api():
      check(user.get('role')=='Consulta','Usa Seguimiento para nuevas altas')
     if role=='Gestor' and uid:
      check(d.get('profile',user['role'])==user['role'],'Solo el superadministrador cambia roles')
-    expiry=(datetime.fromisoformat(now())+timedelta(days=14)).isoformat()
-    return ops.manage(s,d,now,expiry,key,actor)
-   check(user['active'] and user['until']>now() and user.get('created'),'Renueva el enlace para continuar')
+    return ops.manage(s,d,now,key,actor)
+   check(ops.link_active(user) and user.get('created'),'Renueva el enlace para continuar')
    token=ops.personal_link(key,uid,user)
    check(ops.digest(token)==user.get('hash'),'Enlace reemplazado')
    if op=='shared':
@@ -305,7 +311,7 @@ def api():
     user['shared']=now()
     s['log'].append([user['shared'],actor,uid,'Enlace compartido · '+user['name']+' · creado '+user['created']])
     return dict(ok=True)
-   return dict(uid=uid,invite=token,until=user['until'])
+   return dict(uid=uid,invite=token,until=None)
   if op in ('preview','restore'):
    check(role=='Admin','Solo superadministrador')
    saved=ops.recover(d['file'],key)
@@ -323,13 +329,14 @@ def api():
    s['epoch']=secrets.token_hex(12)
    s['log'].append([now(),actor,0,'Restauración revertida'])
   if role=='Mensajero':
-   check(isinstance(bid,list) and bid[0]==s.get('epoch','') and 0<bid[1]<=len(s['blocks']),'Solicita un enlace nuevo')
+   check(isinstance(bid,list) and len(bid)==3 and bid[0]==s.get('epoch','') and 0<bid[1]<=len(s['blocks']),'Solicita un enlace nuevo')
+   check(issued+timedelta(days=14)>=datetime.fromisoformat(s['permanentLinksSince']),'Este enlace ya había vencido. Solicita otro.')
    blocks=[s['blocks'][bid[1]-1]]
    check(bid[2]==blocks[0].get('serial',0),'Enlace revocado')
   elif role=='Repartidor':
    blocks=[b for b in s['blocks'] if b.get('driver')==session['uid'] and b['status'] in ('En camino','Entregada')]
   else:blocks=[b for b in s['blocks'] if admin or viewer or (b['person']==role and b['status']!='Asignada')]
-  if op in ('return','transfer','pause','resume','back','driver','undo','next','link'):
+  if op in ('return','transfer','pause','resume','back','driver','undo','next','link','renewLink'):
    b=next((x for x in blocks if x['id']==d['id']),None)
    check(b and (not b.get('pause') or op=='resume'),'Bloque pausado o no disponible')
   if op=='plan':
@@ -426,9 +433,14 @@ def api():
     check(role=='Admin','Solo superadministrador')
     return backup(s)
    return jsonify(inventory(s,d['name']))
-  elif op=='link':
-   check(not viewer and role not in ('Mensajero','Repartidor') and any(b['id']==d['id'] and b['status']=='En camino' for b in blocks),'Bloque no disponible')
-   return dict(token=sign.dumps([s.get('epoch',''),d['id'],s['blocks'][d['id']-1].get('serial',0)]))
+  elif op in ('link','renewLink'):
+   check((manager or printer) and b['status']=='En camino','Bloque no disponible')
+   if op=='renewLink':
+    check(manager,'Solo administración o gestión puede renovar enlaces')
+    check(d.get('serial')==b.get('serial',0),'El enlace cambió. Actualiza la pantalla.')
+    b['serial']=b.get('serial',0)+1
+    s['log'].append([now(),actor,b['id'],'Enlace del mensajero renovado'])
+   return dict(token=sign.dumps([s.get('epoch',''),b['id'],b.get('serial',0)]))
   result=summary(s) if admin or viewer else {}
   result['actor']=actor
   if admin or viewer:
