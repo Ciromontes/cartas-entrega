@@ -8,14 +8,16 @@ def require(ok,message='Acceso restringido'):
 def digest(value):
  return hashlib.sha256(value.encode()).hexdigest()
 
+def link_active(user):
+ return user.get('active') and user.get('hash') and user.get('until') is None
+
 def identity(s,d,role,now):
  users=s.setdefault('users',{})
  if d['op']=='accept':
   token=d.get('invite','')
-  uid=next((i for i,u in users.items() if u.get('hash')==digest(token) and u['until']>now()),None)
+  uid=next((i for i,u in users.items() if link_active(u) and u['hash']==digest(token)),None)
   require(uid,'Invitación vencida o revocada')
   u=users[uid]
-  # La invitación permite reingreso hasta su fecha de vencimiento.
   session.clear()
   session.permanent=True
   session.update(uid=uid,version=u['version'],role=u['role'])
@@ -33,7 +35,7 @@ def personal_link(key,uid,user):
 def available(driver,place):
  require(place not in driver.get('blocked',[]),'Este mensajero no puede entregar en ese conjunto.')
 
-def manage(s,d,now,expiry,key,actor):
+def manage(s,d,now,key,actor):
  users=s['users']
  uid=d.get('uid') or secrets.token_hex(10)
  if d.get('uid'):require(uid in users)
@@ -47,12 +49,12 @@ def manage(s,d,now,expiry,key,actor):
  user=dict(prev,name=name,role=role,version=secrets.token_hex(12),active=active)
  user.pop('hash',None)
  if active:
-  user.update(created=stamp,until=expiry,shared=None)
+  user.update(created=stamp,until=None,shared=None)
   token=personal_link(key,uid,user)
   user['hash']=digest(token)
  users[uid]=user
- s['log'].append([stamp,actor,uid,('Enlace creado · vence '+expiry if active else 'Acceso revocado')+' · '+name+' · '+role])
- return dict(uid=uid,invite=token if active else '',until=user['until'])
+ s['log'].append([stamp,actor,uid,('Enlace creado · sin vencimiento' if active else 'Acceso revocado')+' · '+name+' · '+role])
+ return dict(uid=uid,invite=token if active else '',until=user.get('until'))
 
 def receipts(b):
  return b.get('received',{k:b['dates']['Entregada'] for k in b['keys']} if b['status']=='Entregada' else {})
